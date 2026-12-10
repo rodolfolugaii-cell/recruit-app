@@ -264,6 +264,10 @@ export default function PdfMapper() {
   // Read by the key handler, which must not be rebuilt on every selection change
   const selectionRef = useRef<string[]>([]);
   const deleteSelectionRef = useRef<() => void>(() => {});
+  // Ctrl+C / Ctrl+V — see "Copy & paste" below. Each returns whether it acted,
+  // so the key handler only swallows the shortcut when it did something.
+  const copySelectionRef = useRef<() => boolean>(() => false);
+  const pasteBoxesRef    = useRef<() => boolean>(() => false);
   const marqueeRef = useRef<{ x0: number; y0: number } | null>(null);
   // The band's latest extent, so mouseup can select without waiting on a render
   const marqueeNowRef = useRef<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
@@ -850,6 +854,20 @@ export default function PdfMapper() {
         e.preventDefault(); deleteSelectionRef.current(); return;
       }
 
+      // Ctrl/Cmd+C copies the selected boxes, Ctrl/Cmd+V pastes duplicates.
+      // Text highlighted on the page keeps the browser's own copy.
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+        const k = e.key.toLowerCase();
+        if (k === "c" && !window.getSelection()?.toString()) {
+          if (copySelectionRef.current()) e.preventDefault();
+          return;
+        }
+        if (k === "v") {
+          if (pasteBoxesRef.current()) e.preventDefault();
+          return;
+        }
+      }
+
       const dir = DIRS[e.key];
       if (!dir) return;
       if (e.altKey) return;          // leave the browser's own alt+arrow alone
@@ -1054,6 +1072,113 @@ export default function PdfMapper() {
     showMsg(`Removed ${found.spec.label} box ${found.n}. Save All to keep the change.`);
   }, [combOf, selectedId]);
 
+  /* ── Copy & paste ────────────────────────────────────────────────────────
+     Ctrl+C / Ctrl+V duplicates boxes the way a drawing program does — but only
+     boxes in a one-per-character row (a comb: the names, the date of birth
+     digits). Every other field prints one value in one box stored under its
+     own id, so a second box would have nothing to belong to; those are skipped
+     and the status line says so.
+
+     A paste lands just past the end of what was copied, at the same spacing,
+     so copying six boxes and pasting carries the row on by six, and each
+     further paste continues from the last. New boxes take the comb's next
+     numbers, become the selection (arrows nudge them as one, Delete undoes
+     them), and stay unsaved until Save All. */
+  const clipboardRef = useRef<{ formId: string; boxes: Mapping[]; pastes: number } | null>(null);
+
+  const copySelection = useCallback((): boolean => {
+    const group = selection.length ? selection : selectedId ? [selectedId] : [];
+    const placed = group.map(id => mappings[id]).filter(Boolean);
+    if (!placed.length) return false;
+
+    const cells = placed.filter(m => combOf(m.field_id));
+    if (!cells.length) {
+      // Emptied, so Ctrl+V cannot paste something copied earlier by surprise
+      clipboardRef.current = null;
+      showMsg("Only boxes in a one-letter-per-box row (like Surname in English) can be copied — every other field has exactly one box.");
+      return true;
+    }
+    clipboardRef.current = { formId: form.id, boxes: cells.map(m => ({ ...m })), pastes: 0 };
+    const skipped = placed.length - cells.length;
+    showMsg(`Copied ${cells.length} box${cells.length === 1 ? "" : "es"}` +
+      (skipped ? ` (${skipped} skipped — only one-letter-per-box rows can be duplicated)` : "") +
+      ". Press Ctrl+V to paste.");
+    return true;
+  }, [selection, selectedId, mappings, combOf, form.id]);
+
+  const pasteBoxes = useCallback((): boolean => {
+    const clip = clipboardRef.current;
+    if (!clip) return false;
+    if (clip.formId !== form.id) {
+      showMsg("Those boxes were copied on another form — copy them again here.");
+      return true;
+    }
+
+    // One step is the copied run's own length plus one gap, so the row carries
+    // on at the spacing it already has. The gap is the usual distance between
+    // neighbouring boxes; a single box steps by its comb's pitch.
+    const xs = clip.boxes.map(b => b.x).sort((a, b) => a - b);
+    const gaps = xs.slice(1).map((x, i) => x - xs[i]).filter(g => g > 0.5).sort((a, b) => a - b);
+    const pitch = gaps.length
+      ? gaps[Math.floor(gaps.length / 2)]
+      : combOf(clip.boxes[0].field_id)?.spec.pitch ?? clip.boxes[0].w;
+    clip.pastes += 1;
+    const dx = (xs[xs.length - 1] - xs[0] + pitch) * clip.pastes;
+
+    // Next free number per comb, counting what this paste has already taken
+    const taken: Record<string, number> = {};
+    const nextNumber = (base: string) => {
+      if (taken[base] === undefined) {
+        taken[base] = 0;
+        Object.keys(mappings).forEach(id => {
+          const c = parseCombCell(id);
+          if (c?.base === base && c.n > taken[base]) taken[base] = c.n;
+        });
+      }
+      return ++taken[base];
+    };
+
+    const added: Record<string, Mapping> = {};
+    let clamped = false;
+    [...clip.boxes]
+      .sort((a, b) => (a.page - b.page) || (a.y - b.y) || (a.x - b.x))
+      .forEach(box => {
+        const found = combOf(box.field_id);
+        if (!found) return;
+        const n  = nextNumber(found.spec.base);
+        const id = combCellId(found.spec.base, n);
+        const wanted = box.x + dx;
+        const x = Math.max(0, Math.min(PDF_W - box.w, wanted));
+        if (x !== wanted) clamped = true;
+        added[id] = {
+          ...box,
+          field_id: id,
+          label: `${found.spec.label} — box ${n}`,
+          x: parseFloat(x.toFixed(1)),
+        };
+      });
+
+    const ids = Object.keys(added);
+    if (!ids.length) return true;
+    setMappings(p => ({ ...p, ...added }));
+    setSelection(ids);
+    setCtxMenu(null);
+    showMsg(`Pasted ${ids.length} box${ids.length === 1 ? "" : "es"}` +
+      (clamped ? " — some stopped at the page edge" : "") +
+      ". Nudge them with the arrow keys or drag them into place, then Save All.");
+    return true;
+  }, [mappings, combOf, form.id, PDF_W]);
+
+  /** Copy then paste in one go, for the toolbar button. */
+  const duplicateSelection = useCallback(() => {
+    clipboardRef.current = null;
+    copySelection();
+    if (clipboardRef.current) pasteBoxes();
+  }, [copySelection, pasteBoxes]);
+
+  useEffect(() => { copySelectionRef.current = copySelection; }, [copySelection]);
+  useEffect(() => { pasteBoxesRef.current = pasteBoxes; }, [pasteBoxes]);
+
   /* ── Group actions ──────────────────────────────────────────────────────── */
   /* One row's saveable content. Only the columns Save All writes are included,
      so the `id` / `updated_at` that come back from select("*") cannot make an
@@ -1153,7 +1278,17 @@ export default function PdfMapper() {
   const handleSave = async () => {
     const rows = Object.values(mappings)
       .filter(m => m.field_id !== SETTINGS_ROW_ID && !isCropRow(m.field_id));
-    if (!rows.length) { showMsg("Nothing to save yet."); return; }
+
+    // Boxes cleared since the last load or save — Clear mappings, Delete, a
+    // removed comb box — are still in the table. Save All used to upsert only,
+    // so a cleared box came back on the next load and kept printing. They are
+    // deleted after the upsert below. Only ids in savedSnap can be named, i.e.
+    // rows this page loaded itself, so a row it never showed is never touched;
+    // and Import JSON merges rather than replaces, so it cannot empty the list.
+    const removed = Object.keys(savedSnap)
+      .filter(id => id !== SETTINGS_ROW_ID && !isCropRow(id) && !mappings[id]);
+
+    if (!rows.length && !removed.length) { showMsg("Nothing to save yet."); return; }
     setSaveStatus("saving");
 
     // Persist the global default alongside the field rows
@@ -1203,7 +1338,17 @@ export default function PdfMapper() {
           ? "Error: column 'align' is missing — run supabase/migrations/20260912000100_field_alignment.sql"
           : `Error: ${error.message}`);
     } else {
-      setSaveStatus("saved");
+      // Now take out the cleared boxes, a batch at a time so the request's
+      // list of ids stays a sensible length
+      let deleteError: string | null = null;
+      for (let i = 0; i < removed.length && !deleteError; i += 100) {
+        const { error: delError } = await supabase
+          .from("pdf_field_mappings")
+          .delete()
+          .in("field_id", removed.slice(i, i + 100));
+        if (delError) deleteError = delError.message;
+      }
+
       resetPdfTemplateCache();  // next biodata export picks up the new sizes/positions
 
       // The server now holds exactly what was sent, so the payload is the new
@@ -1214,10 +1359,20 @@ export default function PdfMapper() {
           ? `${r.x}|${r.y}|${r.w}|${r.h}`
           : `${r.page}|${r.x}|${r.y}|${r.w}|${r.h}|${r.font_size ?? ""}|${(r as { align?: string | null }).align ?? ""}`;
       });
+      // Boxes that could not be deleted are still in the table: keep them in
+      // the snapshot, so they still count as unsaved and the next save retries
+      if (deleteError) removed.forEach(id => { if (savedSnap[id]) snap[id] = savedSnap[id]; });
       setSavedSnap(snap);
 
+      if (deleteError) {
+        setSaveStatus("error");
+        showMsg(`Saved, but the cleared boxes could not be removed: ${deleteError}`);
+        return;
+      }
+      setSaveStatus("saved");
       const forms = FORMS.filter(f => rows.some(m => formOwnsField(f, m.field_id))).length;
-      showMsg(`✓ Saved ${rows.length} mappings across ${forms} form${forms === 1 ? "" : "s"}`);
+      showMsg(`✓ Saved ${rows.length} mappings across ${forms} form${forms === 1 ? "" : "s"}` +
+        (removed.length ? ` · removed ${removed.length} cleared box${removed.length === 1 ? "" : "es"}` : ""));
       setTimeout(() => setSaveStatus("idle"), 3000);
     }
   };
@@ -1708,6 +1863,14 @@ export default function PdfMapper() {
                 className="px-2 py-1 rounded text-[11px] font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-30 transition-colors">
                 Space evenly
               </button>
+              {/* Only rows of one-per-character boxes can have more boxes */}
+              {selectionBoxes.some(m => combOf(m.field_id)) && (
+                <button onClick={duplicateSelection}
+                  title="Add copies of these boxes just past them, continuing the row — or Ctrl+C, then Ctrl+V"
+                  className="px-2 py-1 rounded text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition-colors">
+                  Duplicate
+                </button>
+              )}
 
               <span className="w-px h-5 bg-blue-200" />
               <button onClick={deleteSelection}
