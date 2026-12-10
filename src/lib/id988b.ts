@@ -80,7 +80,21 @@ const hkidComb = (
   return { base, label, page, x, y, w: cell, h: 14, pitch: cell, count: 8 };
 };
 
+/**
+ * The contact block on form page 1 is boxed a character per square too, as on
+ * ID 988A: Contact telephone 12, Ext. 4, Fax 8, Home telephone 12, E-mail 30.
+ * Those counts are a starting point, not measured — adjust them in PDF Mapper.
+ * Each was once a single box and is split the same way as the HKIDs.
+ */
+const contactComb = (base: string, label: string, x: number, y: number, count: number): CombSpec =>
+  ({ base, label, page: 1, x, y, w: 12, h: 14, pitch: 13, count });
+
 export const ID988B_COMBS: CombSpec[] = [
+  contactComb("id988b_contact_tel", "Contact telephone no.",  750, 425, 12),
+  contactComb("id988b_contact_ext", "Ext.",                   950, 425, 4),
+  contactComb("id988b_fax",         "Fax no.",               1010, 425, 8),
+  contactComb("id988b_home_tel",    "Home telephone no.",     750, 455, 12),
+  contactComb("id988b_email",       "E-mail address",         750, 484, 30),
   hkidComb("id988b_hkid",          "Employer — HKID no.",          1, 800, 266, 88),
   hkidComb("id988b_replaced_hkid", "Helper being replaced — HKID", 1, 990, 645, 128),
   ...[1, 2, 3, 4, 5].map(n =>
@@ -89,8 +103,8 @@ export const ID988B_COMBS: CombSpec[] = [
     hkidComb(`id988b_helper${n}_hkid`, `Current helper ${n} — HKID`, 2, 250, helperRowY(n), 92)),
 ];
 
-/** Every cell of the named HKID comb, as fields the mapper can place. */
-const hkidFields = (base: string): FieldDef[] => {
+/** Every cell of the named comb, as fields the mapper can place. */
+const combFields = (base: string): FieldDef[] => {
   const spec = ID988B_COMBS.find(c => c.base === base);
   if (!spec) throw new Error(`No comb declared for ${base}`);
   return combCellFields(spec);
@@ -101,14 +115,14 @@ const memberRow = (n: number): FieldDef[] => [
   { id: `id988b_member${n}_name`,  label: `Household member ${n} — Name`,         type: "text", defaultW: 80  },
   { id: `id988b_member${n}_yob`,   label: `Household member ${n} — Year of birth`, type: "text", defaultW: 80  },
   { id: `id988b_member${n}_rel`,   label: `Household member ${n} — Relationship`,  type: "text", defaultW: 128 },
-  ...hkidFields(`id988b_member${n}_hkid`),
+  ...combFields(`id988b_member${n}_hkid`),
   { id: `id988b_member${n}_check`, label: `Household member ${n} — HKID check`,    type: "text", defaultW: 16  },
 ];
 
 /** One row of the "helpers currently employed" table on form page 2. */
 const currentHelperRow = (n: number): FieldDef[] => [
   { id: `id988b_helper${n}_name`,     label: `Current helper ${n} — Name`,     type: "text", defaultW: 160 },
-  ...hkidFields(`id988b_helper${n}_hkid`),
+  ...combFields(`id988b_helper${n}_hkid`),
   { id: `id988b_helper${n}_until`,    label: `Current helper ${n} — Until`,    type: "text", defaultW: 122 },
   { id: `id988b_helper${n}_employer`, label: `Current helper ${n} — Employer`, type: "text", defaultW: 84  },
 ];
@@ -123,7 +137,7 @@ export const ID988B_SECTIONS: FormSection[] = [
       { id: "id988b_sex_male",     label: "Employer — Sex Male",            type: "checkbox" },
       { id: "id988b_sex_female",   label: "Employer — Sex Female",          type: "checkbox" },
       ...dateCells("id988b_dob", "Employer — Date of birth"),
-      ...hkidFields("id988b_hkid"),
+      ...combFields("id988b_hkid"),
       { id: "id988b_hkid_check",  label: "Employer — HKID check",     type: "text", defaultW: 18 },
       { id: "id988b_nationality", label: "Employer — Nationality",    type: "text", defaultW: 68 },
       { id: "id988b_occupation",  label: "Employer — Occupation",     type: "text", defaultW: 88 },
@@ -137,11 +151,12 @@ export const ID988B_SECTIONS: FormSection[] = [
       { id: "id988b_correspondence_2", label: "Correspondence address (line 2)", type: "text", defaultW: 240 },
       { id: "id988b_correspondence_3", label: "Correspondence address (line 3)", type: "text", defaultW: 240 },
 
-      { id: "id988b_contact_tel", label: "Contact telephone no.", type: "text", defaultW: 190 },
-      { id: "id988b_contact_ext", label: "Ext.",                  type: "text", defaultW: 34  },
-      { id: "id988b_fax",         label: "Fax no.",               type: "text", defaultW: 180 },
-      { id: "id988b_home_tel",    label: "Home telephone no.",    type: "text", defaultW: 190 },
-      { id: "id988b_email",       label: "E-mail address",        type: "text", defaultW: 440 },
+      // One box per character, like ID 988A's contact block
+      ...combFields("id988b_contact_tel"),
+      ...combFields("id988b_contact_ext"),
+      ...combFields("id988b_fax"),
+      ...combFields("id988b_home_tel"),
+      ...combFields("id988b_email"),
 
       { id: "id988b_helper_name",     label: "Name of the Helper",            type: "text", defaultW: 410 },
       { id: "id988b_helper_ref",      label: "Helper's application ref. no.", type: "text", defaultW: 145 },
@@ -153,7 +168,7 @@ export const ID988B_SECTIONS: FormSection[] = [
       { id: "id988b_emp_additional",  label: "Additional",                    type: "checkbox" },
 
       { id: "id988b_replaced_name",  label: "Helper being replaced — Name",  type: "text", defaultW: 205 },
-      ...hkidFields("id988b_replaced_hkid"),
+      ...combFields("id988b_replaced_hkid"),
       { id: "id988b_replaced_check", label: "Helper being replaced — check", type: "text", defaultW: 18  },
       ...dateCells("id988b_termination", "Date of termination"),
 
@@ -216,11 +231,7 @@ export const ID988B_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
   id988b_correspondence_2: { page: 1, x: 955, y: 368 },
   id988b_correspondence_3: { page: 1, x: 955, y: 391 },
 
-  id988b_contact_tel: { page: 1, x: 750, y: 425 },
-  id988b_contact_ext: { page: 1, x: 950, y: 425 },
-  id988b_fax:         { page: 1, x: 1010, y: 425 },
-  id988b_home_tel:    { page: 1, x: 750, y: 455 },
-  id988b_email:       { page: 1, x: 750, y: 484 },
+  // Telephone, Ext., Fax, Home telephone and E-mail cells come from ID988B_COMBS
 
   id988b_helper_name:  { page: 1, x: 780, y: 528 },
   id988b_helper_ref:   { page: 1, x: 830, y: 555 },
@@ -316,7 +327,8 @@ export function buildId988bValues(
     id988b_correspondence_1: employer?.address && employer.address !== residence
       ? employer.address : "",
 
-    id988b_contact_tel: employer?.phone ?? "",
+    // Digits only (and a leading +): a box per character, none spent on a dash
+    id988b_contact_tel: (employer?.phone ?? "").replace(/[^\d+]/g, ""),
     id988b_email:       employer?.email ?? "",
 
     id988b_helper_name:  applicant.full_name ?? "",
