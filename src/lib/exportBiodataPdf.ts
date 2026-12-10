@@ -19,7 +19,7 @@ import {
   type FieldValues,
 } from "./pdfDraw";
 import { fetchAllMappings, fetchTemplateImage, resetPdfTemplateCache } from "./pdfTemplates";
-import { getForm, mappingsForFormDef, templateImageName } from "./pdfForms";
+import { getForm, mappingsForFormDef, paragraphGroupsFor, templateImageName } from "./pdfForms";
 
 // PDF Mapper draws its checkbox markers at these sizes; re-exported so it can
 // keep importing them from here rather than knowing about pdfDraw.
@@ -306,7 +306,10 @@ export async function exportBiodataPdf(applicant: ApplicantForExport): Promise<v
   // 3. Values, then spread the long free-text answers over their ruled lines
   const values: FieldValues = buildValues(applicant);
   const sizeOverrides = new Map<string, number>();
-  flowParagraphs(values, mappings, font, BIODATA.paragraphs, defaultSize, sizeOverrides);
+  // Declared paragraphs and any box made a paragraph in PDF Mapper, each with
+  // the lines added to it there
+  const paragraphs = paragraphGroupsFor(BIODATA, mappings);
+  flowParagraphs(values, mappings, font, paragraphs, defaultSize, sizeOverrides);
 
   // 4. Photo fills its box; the signature is scaled to fit so handwriting keeps
   //    its shape. Both are skipped silently when absent.
@@ -326,7 +329,7 @@ export async function exportBiodataPdf(applicant: ApplicantForExport): Promise<v
     pages, mappings, values, font,
     pageHeight: BIODATA.height, defaultSize, sizeOverrides,
     keepUnitFields: new Set(BIODATA.unitFields ?? []),
-    leftAlignFields: new Set(BIODATA.paragraphs.flat()),
+    leftAlignFields: new Set(paragraphs.flat()),
   });
   downloadPdf(await pdfDoc.save(), safeFilename(applicant.full_name, "Biodata"));
 }

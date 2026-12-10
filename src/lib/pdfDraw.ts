@@ -257,6 +257,38 @@ export function flowParagraphs(
 }
 
 /**
+ * Lay a contract's typed corrections over the computed values, then flow every
+ * paragraph — the same for every form printed from a contract.
+ *
+ * A paragraph is corrected as one answer, stored on its first line, and that
+ * answer is wrapped across the lines exactly like a computed one. Corrections
+ * from before, typed into a paragraph's lines one at a time, still print
+ * exactly as typed: a group with any later line corrected is not re-flowed,
+ * and its uncorrected lines stay blank.
+ */
+export function applyOverridesAndFlow(
+  values: FieldValues,
+  overrides: Record<string, string | boolean>,
+  mappings: FieldMapping[],
+  font: PDFFont,
+  groups: string[][],
+  defaultSize: number,
+  sizeOverrides: Map<string, number>,
+): void {
+  for (const [id, value] of Object.entries(overrides)) values[id] = value;
+
+  const flowing: string[][] = [];
+  for (const ids of groups) {
+    if (ids.slice(1).some(id => id in overrides)) {
+      for (const id of ids) values[id] = overrides[id] ?? "";
+    } else {
+      flowing.push(ids);
+    }
+  }
+  flowParagraphs(values, mappings, font, flowing, defaultSize, sizeOverrides);
+}
+
+/**
  * The longest leading run of `text` that fits `maxW`, with no ellipsis added.
  *
  * fitText always spends about an em on its "…", and always returns at least one

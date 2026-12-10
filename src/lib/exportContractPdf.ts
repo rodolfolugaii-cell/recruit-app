@@ -42,11 +42,11 @@
 
 import { PDFDocument, StandardFonts, type PDFPage } from "pdf-lib";
 import {
-  downloadPdf, drawImageField, flowParagraphs, safeFilename, stampFields,
+  downloadPdf, drawImageField, applyOverridesAndFlow, safeFilename, stampFields,
   type FieldValues,
 } from "./pdfDraw";
 import { cropForForm, fetchAllMappings, fetchTemplateImage } from "./pdfTemplates";
-import { getForm, mappingsForFormDef, templateImageName } from "./pdfForms";
+import { getForm, mappingsForFormDef, paragraphGroupsFor, templateImageName } from "./pdfForms";
 import { ID407_IMAGE_FIELDS, buildId407Values, type ContractApplicant } from "./id407";
 import type { Contract } from "./contracts";
 import type { Employer } from "./employers";
@@ -127,20 +127,11 @@ export async function exportContractPdf(
   const sizeOverrides = new Map<string, number>();
   const overrides = contract.field_overrides ?? {};
 
-  // Hand-editing any line of a paragraph takes the whole group out of the
-  // auto-flow. Re-wrapping around a typed line is the one thing that cannot
-  // work: the wrap decides where line 2 begins, so it would either overwrite
-  // what was typed or leave a stale remainder underneath it. Owning all the
-  // lines at once is the only behaviour that stays predictable.
-  const autoFlowed = ID407.paragraphs.filter(ids => !ids.some(id => id in overrides));
-  flowParagraphs(values, mappings, font, autoFlowed, defaultSize, sizeOverrides);
-  for (const ids of ID407.paragraphs) {
-    if (autoFlowed.includes(ids)) continue;
-    for (const id of ids) values[id] = overrides[id] ?? "";
-  }
-
-  // Everything else: a correction simply replaces the computed value
-  for (const [id, text] of Object.entries(overrides)) values[id] = text;
+  // Corrections replace computed values; a paragraph — declared, or made in
+  // PDF Mapper — is corrected as one answer and wrapped across its lines
+  // whole words at a time (applyOverridesAndFlow)
+  const paragraphs = paragraphGroupsFor(ID407, mappings);
+  applyOverridesAndFlow(values, overrides, mappings, font, paragraphs, defaultSize, sizeOverrides);
 
   // 4. Signatures — scaled to fit, never stretched, since the pad exports a
   //    transparent PNG cropped to the ink and its shape carries meaning.
@@ -159,7 +150,7 @@ export async function exportContractPdf(
     pages, mappings, values, font,
     pageHeight: crop.h, defaultSize, sizeOverrides,
     keepUnitFields: new Set(ID407.unitFields ?? []),
-    leftAlignFields: new Set(ID407.paragraphs.flat()),
+    leftAlignFields: new Set(paragraphs.flat()),
   });
 
   // Named apart so an overlay and a proof of the same contract never collide in

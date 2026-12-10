@@ -32,7 +32,8 @@ import {
   TICK_LEFT_DX, TICK_LEFT_DY, TICK_RIGHT_DX, TICK_RIGHT_DY,
 } from "@/lib/pdfDraw";
 import {
-  DEFAULT_FORM_ID, FORMS, fieldLookup, formOwnsField, getDefaultDims, getForm,
+  DEFAULT_FORM_ID, FORMS, PARAGRAPH_TYPE, fieldLookup, formOwnsField, getDefaultDims, getForm,
+  paragraphGroupsFor, paragraphLineId, paragraphLineLabel, parseParagraphLine,
   templateImageName, type FieldType, type FormDef,
 } from "@/lib/pdfForms";
 import { cellsFromBaseBoxes, combCellId, parseCombCell } from "@/lib/pdfCombs";
@@ -51,6 +52,11 @@ const SETTINGS_ROW_ID  = "__settings__";
 const HISTORY_GAP_MS = 600;
 // Steps kept; the oldest is dropped beyond this
 const HISTORY_LIMIT  = 100;
+
+// ── Paragraphs ───────────────────────────────────────────────────────────────
+// Points between a line and a new one under it, until a paragraph has two
+// lines to take its own spacing from
+const PARAGRAPH_GAP = 6;
 
 // ── pdfjs loaded from CDN at runtime (no npm install) ────────────────────────
 const PDFJS_CDN = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174";
@@ -122,7 +128,7 @@ async function uploadPageToStorage(
 interface Mapping   { field_id: string; label: string; field_type: string; page: number; x: number; y: number; w: number; h: number; font_size?: number | null; align?: string | null; }
 
 // Only these types print text, so only they get a size control
-const isTextual = (type: string) => type === "text" || type === "date";
+const isTextual = (type: string) => type === "text" || type === "date" || type === PARAGRAPH_TYPE;
 
 // ── Reusable ±0.5pt size stepper ──────────────────────────────────────────────
 // Declared outside the component so the input never remounts (and never loses
@@ -255,6 +261,20 @@ export default function PdfMapper() {
   // boxes would all draw on top of ID 407 sheet 1, since both call it page 1.
   // Comb cells added here are owned too, though the form never declared them.
   const ownsField = useCallback((id: string) => formOwnsField(form, id), [form]);
+
+  /**
+   * This form's paragraphs as placed — declared in its code, or made here — and
+   * each line's paragraph. Same groups the sheet shows and the export flows.
+   */
+  const paraGroups = useMemo(
+    () => paragraphGroupsFor(form, Object.values(mappings).filter(m => ownsField(m.field_id))),
+    [form, mappings, ownsField],
+  );
+  const paragraphOf = useMemo(() => {
+    const out: Record<string, string[]> = {};
+    paraGroups.forEach(g => g.forEach(id => { out[id] = g; }));
+    return out;
+  }, [paraGroups]);
 
   // The crop window per form, as loaded and as edited. Field positions stay in
   // full-page space, so changing this never moves a box relative to the form —
@@ -748,16 +768,25 @@ export default function PdfMapper() {
     const pdfY = parseFloat(((e.clientY - rect.top)  / rect.height * PDF_H).toFixed(1));
     const def  = FIELD_LOOKUP[selectedId];
     const dims = dimsFor(selectedId);
-    setMappings(prev => ({
-      ...prev,
-      [selectedId]: {
-        field_id: selectedId, label: def?.label ?? selectedId,
-        field_type: def?.type ?? "text", page: currentPage,
-        x: pdfX, y: pdfY,
-        w: prev[selectedId]?.w ?? dims.w,
-        h: prev[selectedId]?.h ?? dims.h,
-      },
-    }));
+    setMappings(prev => {
+      // Re-placing a box moves it and keeps what was set on it: a paragraph
+      // stays a paragraph, an added line keeps its name, and its text size
+      // and alignment survive the move
+      const was = prev[selectedId];
+      return {
+        ...prev,
+        [selectedId]: {
+          field_id: selectedId, label: def?.label ?? was?.label ?? selectedId,
+          field_type: was?.field_type === PARAGRAPH_TYPE ? PARAGRAPH_TYPE : def?.type ?? was?.field_type ?? "text",
+          page: currentPage,
+          x: pdfX, y: pdfY,
+          w: was?.w ?? dims.w,
+          h: was?.h ?? dims.h,
+          font_size: was?.font_size ?? null,
+          align: was?.align ?? null,
+        },
+      };
+    });
     // Auto-advance to next unmapped field on this page
     const ids  = SECTIONS.filter(s => s.page === currentPage).flatMap(s => s.fields).map(f => f.id);
     const idx  = ids.indexOf(selectedId);
@@ -1135,8 +1164,8 @@ export default function PdfMapper() {
   const effectiveAlign = useCallback((id: string): "left" | "center" => {
     const m = mappings[id];
     if (m?.align === "left" || m?.align === "center") return m.align;
-    return form.paragraphs.some(g => g.includes(id)) ? "left" : "center";
-  }, [mappings, form]);
+    return paragraphOf[id] ? "left" : "center";
+  }, [mappings, paragraphOf]);
 
   const resizeFields = useCallback((ids: string[], w?: number, h?: number) => {
     setMappings(p => {
@@ -1256,6 +1285,88 @@ export default function PdfMapper() {
     if (selectedId === fieldId) setSelectedId(null);
     showMsg(`Removed ${found.spec.label} box ${found.n}. Save All to keep the change.`);
   }, [combOf, selectedId]);
+
+  /* ── Paragraphs ──────────────────────────────────────────────────────────
+     Right-click a plain text box → "Make this a paragraph": its answer then
+     wraps a whole word at a time onto the lines below it, on the sheet and in
+     the PDF (pdfForms → paragraphGroupsFor). Making one adds a second line
+     straight underneath, since a paragraph needs somewhere to wrap to.
+     "Add a line below" puts another under the last line, the same width and
+     spacing — on a paragraph made here or one the form declares, like the
+     addresses. Everything here is an ordinary mapping edit: Ctrl+Z undoes it,
+     and Save All keeps it. */
+
+  /** What the Paragraph menu offers for this box. */
+  const paragraphRole = useCallback((id: string): "plain" | "made" | "declared" | "line" | null => {
+    const m = mappings[id];
+    if (!m) return null;
+    if (parseParagraphLine(id)) return "line";
+    if (form.paragraphs.some(g => g.includes(id))) return "declared";
+    if (m.field_type === PARAGRAPH_TYPE) return "made";
+    // A tick box, a date, a picture or one letter of a comb cannot wrap
+    if (m.field_type !== "text" || combOf(id)) return null;
+    return "plain";
+  }, [mappings, form, combOf]);
+
+  /** A new line under the last line of this box's paragraph, ready to place. */
+  const lineBelow = useCallback((group: string[], all: Record<string, Mapping>): Mapping | null => {
+    const placed = group.map(id => all[id]).filter(Boolean)
+      .sort((a, b) => (a.page - b.page) || (a.y - b.y));
+    const last = placed[placed.length - 1];
+    if (!last) return null;
+    const prev = placed[placed.length - 2];
+    const step = prev && prev.page === last.page && last.y > prev.y ? last.y - prev.y : last.h + PARAGRAPH_GAP;
+    // Numbered past every line it has, declared or added, so ids never collide
+    let n = group.length;
+    group.forEach(id => { const line = parseParagraphLine(id); if (line && line.n > n) n = line.n; });
+    const id = paragraphLineId(group[0], n + 1);
+    return {
+      ...last,
+      field_id: id,
+      label: paragraphLineLabel(form, id) ?? id,
+      field_type: "text",
+      y: parseFloat(Math.min(PDF_H - last.h, last.y + step).toFixed(1)),
+    };
+  }, [form, PDF_H]);
+
+  const makeParagraph = useCallback((id: string, on: boolean) => {
+    const m = mappings[id];
+    if (!m) return;
+    const label = FIELD_LOOKUP[id]?.label ?? m.label;
+    setMappings(p => {
+      const next = { ...p };
+      if (on) {
+        next[id] = { ...m, field_type: PARAGRAPH_TYPE };
+        const line = lineBelow([id], next);
+        if (line && !next[line.field_id]) next[line.field_id] = line;
+      } else {
+        next[id] = { ...m, field_type: FIELD_LOOKUP[id]?.type ?? "text" };
+        Object.keys(next).forEach(k => { if (parseParagraphLine(k)?.head === id) delete next[k]; });
+      }
+      return next;
+    });
+    showMsg(on
+      ? `${label} is now a paragraph, with a second line under it. "Add a line below" for more, then Save All.`
+      : `${label} is a single box again; its added lines were removed (Ctrl+Z brings them back).`);
+  }, [mappings, FIELD_LOOKUP, lineBelow]);
+
+  const addParagraphLine = useCallback((id: string) => {
+    const group = paragraphOf[id];
+    if (!group) return;
+    const line = lineBelow(group, mappings);
+    if (!line) return;
+    setMappings(p => ({ ...p, [line.field_id]: line }));
+    setSelectedId(line.field_id);
+    showMsg(`Added ${line.label} — drag it into place if it needs it, then Save All.`);
+  }, [paragraphOf, mappings, lineBelow]);
+
+  const removeParagraphLine = useCallback((id: string) => {
+    if (!parseParagraphLine(id)) return;
+    const label = mappings[id]?.label ?? id;
+    setMappings(p => { const n = { ...p }; delete n[id]; return n; });
+    if (selectedId === id) setSelectedId(null);
+    showMsg(`Removed ${label}. Save All to keep the change.`);
+  }, [mappings, selectedId]);
 
   /* ── Copy & paste ────────────────────────────────────────────────────────
      Ctrl+C / Ctrl+V duplicates boxes the way a drawing program does — but only
@@ -1826,7 +1937,7 @@ export default function PdfMapper() {
             onMouseDown={e => e.stopPropagation()}
           >
             <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">
-              {FIELD_LOOKUP[ctxMenu.id]?.label ?? ctxMenu.id}
+              {FIELD_LOOKUP[ctxMenu.id]?.label ?? mappings[ctxMenu.id]?.label ?? ctxMenu.id}
             </p>
 
             {/* ── Box size ── */}
@@ -1910,6 +2021,64 @@ export default function PdfMapper() {
               );
             })()}
 
+            {/* ── Paragraph: the answer wraps onto the lines below ── */}
+            {(() => {
+              const role = paragraphRole(ctxMenu.id);
+              if (!role) return null;
+              const lines = paragraphOf[ctxMenu.id]?.length ?? 1;
+              const close = () => setCtxMenu(null);
+              return (
+                <div className="px-3 py-2 border-t border-slate-100">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                    Paragraph{role !== "plain" ? ` · ${lines} line${lines === 1 ? "" : "s"}` : ""}
+                  </p>
+                  {role === "plain" ? (
+                    <>
+                      <button
+                        onClick={() => { makeParagraph(ctxMenu.id, true); close(); }}
+                        className="w-full text-left -mx-1 px-1 py-1 rounded hover:bg-slate-100 text-slate-700 font-medium"
+                      >
+                        Make this a paragraph
+                      </button>
+                      <p className="text-[10px] text-slate-400 leading-snug">
+                        Text too long for this box wraps onto lines below it, a whole word at a time.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        onClick={() => { addParagraphLine(ctxMenu.id); close(); }}
+                        className="w-full text-left -mx-1 px-1 py-1 rounded hover:bg-slate-100 text-slate-700 font-medium"
+                      >
+                        Add a line below
+                      </button>
+                      {role === "line" && (
+                        <button
+                          onClick={() => { removeParagraphLine(ctxMenu.id); close(); }}
+                          className="w-full text-left -mx-1 px-1 py-1 rounded hover:bg-slate-100 text-slate-700"
+                        >
+                          Remove this line
+                        </button>
+                      )}
+                      {role === "made" && (
+                        <button
+                          onClick={() => { makeParagraph(ctxMenu.id, false); close(); }}
+                          className="w-full text-left -mx-1 px-1 py-1 rounded hover:bg-slate-100 text-slate-700"
+                        >
+                          Make it a single box again
+                        </button>
+                      )}
+                      {role === "declared" && (
+                        <p className="text-[10px] text-slate-400 leading-snug">
+                          The form makes this a paragraph, so it always wraps.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })()}
+
             <div className="border-t border-slate-100" />
             {combOf(ctxMenu.id) ? (
               <>
@@ -1926,11 +2095,11 @@ export default function PdfMapper() {
                   Remove this box
                 </button>
               </>
-            ) : (
+            ) : !paragraphRole(ctxMenu.id) ? (
               <p className="px-3 py-1.5 text-slate-400">
-                Only a one-letter box can be added to.
+                Only a one-letter box or a paragraph can be added to.
               </p>
-            )}
+            ) : null}
             <div className="my-1 border-t border-slate-100" />
             <button
               onClick={() => { clearMapping(ctxMenu.id); setCtxMenu(null); }}

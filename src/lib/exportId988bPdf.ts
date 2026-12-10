@@ -25,11 +25,11 @@
 
 import { PDFDocument, StandardFonts, type PDFPage } from "pdf-lib";
 import {
-  downloadPdf, flowParagraphs, safeFilename, stampFields,
+  downloadPdf, applyOverridesAndFlow, safeFilename, stampFields,
   type FieldValues,
 } from "./pdfDraw";
 import { cropForForm, fetchAllMappings, fetchTemplateImage } from "./pdfTemplates";
-import { getForm, mappingsForFormDef, templateImageName } from "./pdfForms";
+import { getForm, mappingsForFormDef, paragraphGroupsFor, templateImageName } from "./pdfForms";
 import { ID988B_COMBS, buildId988bValues } from "./id988b";
 import { spreadCombs } from "./pdfCombs";
 import type { Id988aApplicant } from "./id988a";
@@ -94,17 +94,11 @@ export async function exportId988bPdf(
   const sizeOverrides = new Map<string, number>();
   const overrides = contract?.field_overrides ?? {};
 
-  // Hand-editing any line of a paragraph takes the whole group out of the
-  // auto-flow, for the same reason as ID 407: the wrap decides where line 2
-  // begins, so it would either overwrite what was typed or leave a stale
-  // remainder underneath it.
-  const autoFlowed = ID988B.paragraphs.filter(ids => !ids.some(id => id in overrides));
-  flowParagraphs(values, mappings, font, autoFlowed, defaultSize, sizeOverrides);
-  for (const ids of ID988B.paragraphs) {
-    if (autoFlowed.includes(ids)) continue;
-    for (const id of ids) values[id] = overrides[id] ?? "";
-  }
-  for (const [id, text] of Object.entries(overrides)) values[id] = text;
+  // Corrections replace computed values; a paragraph — declared, or made in
+  // PDF Mapper — is corrected as one answer and wrapped across its lines
+  // whole words at a time (applyOverridesAndFlow)
+  const paragraphs = paragraphGroupsFor(ID988B, mappings);
+  applyOverridesAndFlow(values, overrides, mappings, font, paragraphs, defaultSize, sizeOverrides);
 
   // Last, so an HKID typed on the sheet is spread a character per box rather
   // than being taken for a single letter — as ID 988A does with its combs
@@ -113,7 +107,7 @@ export async function exportId988bPdf(
   stampFields({
     pages, mappings, values, font,
     pageHeight: crop.h, defaultSize, sizeOverrides,
-    leftAlignFields: new Set(ID988B.paragraphs.flat()),
+    leftAlignFields: new Set(paragraphs.flat()),
   });
 
   const who = [applicant.full_name, employer?.name].filter(Boolean).join(" - ");

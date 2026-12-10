@@ -387,27 +387,120 @@ export function combBases(form: FormDef): Set<string> {
   return new Set((form.combs ?? []).map(c => c.base));
 }
 
-/**
- * Does this row belong to the form?
- *
- * Not simply "is it in the declared set": a comb cell added in PDF Mapper is a
- * real row with an id the form never listed, and dropping it would silently
- * lose a letter of someone's name.
- */
-export function formOwnsField(form: FormDef, fieldId: string): boolean {
-  return formFieldIds(form).has(fieldId) || isCombCellOf(fieldId, combBases(form));
+/* ── Paragraphs: a box whose answer wraps onto the lines below ───────────────
+   A paragraph is an ordered run of line boxes; the first line holds the whole
+   answer, and it is wrapped across all of them a whole word at a time
+   (flowParagraphs). There are two kinds:
+
+     declared   form.paragraphs, written into the form's code — the addresses,
+                the duties
+     made       any text box switched to a paragraph in PDF Mapper (right-click
+                → Paragraph). Its row is saved with field_type "paragraph"; the
+                stamp loop treats that as text, so nothing else has to know.
+
+   Either kind can be given more lines in PDF Mapper. A line added there is a
+   row of its own named after the paragraph's first line — `<first>__line4` —
+   which is how it is recognised as belonging to the form and to the paragraph,
+   with nothing extra stored. Added lines follow the declared ones, top to
+   bottom. */
+export const PARAGRAPH_TYPE = "paragraph";
+
+const PARAGRAPH_LINE = /^(.+)__line(\d+)$/;
+
+export function paragraphLineId(head: string, n: number): string {
+  return `${head}__line${n}`;
+}
+
+/** The first line and number of an added paragraph line, or null. */
+export function parseParagraphLine(fieldId: string): { head: string; n: number } | null {
+  const m = PARAGRAPH_LINE.exec(fieldId);
+  return m ? { head: m[1], n: Number(m[2]) } : null;
+}
+
+/** "Present address (line 4)", "Alias (if any) (line 2)" — named after the first line. */
+export function paragraphLineLabel(form: FormDef, fieldId: string): string | null {
+  const line = parseParagraphLine(fieldId);
+  if (!line) return null;
+  const head = fieldLookup(form)[line.head]?.label ?? line.head;
+  return `${head.replace(/\s*\(line 1\)\s*$/i, "")} (line ${line.n})`;
+}
+
+/** The paragraph's own name, for a header: its first line's, less "(line 1)". */
+export function paragraphLabel(form: FormDef, headId: string): string {
+  return (fieldLookup(form)[headId]?.label ?? headId).replace(/\s*\(line 1\)\s*$/i, "");
 }
 
 /**
- * Only the rows belonging to one form, comb cells included — plus the cells of
- * any comb that is still sitting in its old single box (cellsFromBaseBoxes),
- * so a field turned into a comb keeps printing before its cells are placed.
+ * Every paragraph on the form, as ordered lists of line ids, first line first.
+ * Declared groups come first, then any box switched to a paragraph; each gets
+ * the lines added to it in PDF Mapper, in page order.
+ */
+export function paragraphGroupsFor(
+  form: FormDef,
+  mappings: { field_id: string; field_type?: string | null; page: number; x: number; y: number }[],
+): string[][] {
+  type Row = (typeof mappings)[number];
+  const added = new Map<string, Row[]>();
+  for (const m of mappings) {
+    const line = parseParagraphLine(m.field_id);
+    if (!line) continue;
+    const list = added.get(line.head);
+    if (list) list.push(m);
+    else added.set(line.head, [m]);
+  }
+  const addedLines = (head: string) => (added.get(head) ?? [])
+    .sort((a, b) => (a.page - b.page) || (a.y - b.y) || (a.x - b.x))
+    .map(m => m.field_id);
+
+  const groups: string[][] = [];
+  const taken = new Set<string>();
+  for (const ids of form.paragraphs) {
+    ids.forEach(id => taken.add(id));
+    groups.push([...ids, ...addedLines(ids[0])]);
+  }
+  for (const m of mappings) {
+    if (m.field_type !== PARAGRAPH_TYPE || taken.has(m.field_id) || parseParagraphLine(m.field_id)) continue;
+    taken.add(m.field_id);
+    groups.push([m.field_id, ...addedLines(m.field_id)]);
+  }
+  return groups;
+}
+
+/** An added paragraph line whose first line is one of this form's fields. */
+function isParagraphLineOf(fieldId: string, declared: Set<string>): boolean {
+  const line = parseParagraphLine(fieldId);
+  return !!line && declared.has(line.head);
+}
+
+/**
+ * Does this row belong to the form?
+ *
+ * Not simply "is it in the declared set": a comb cell or a paragraph line
+ * added in PDF Mapper is a real row with an id the form never listed, and
+ * dropping it would silently lose a letter of someone's name, or a line of
+ * their address.
+ */
+export function formOwnsField(form: FormDef, fieldId: string): boolean {
+  const declared = formFieldIds(form);
+  return declared.has(fieldId) ||
+    isCombCellOf(fieldId, combBases(form)) ||
+    isParagraphLineOf(fieldId, declared);
+}
+
+/**
+ * Only the rows belonging to one form, comb cells and paragraph lines included
+ * — plus the cells of any comb that is still sitting in its old single box
+ * (cellsFromBaseBoxes), so a field turned into a comb keeps printing before
+ * its cells are placed.
  */
 export function mappingsForFormDef<T extends FieldMapping>(rows: T[], form: FormDef): T[] {
   const declared = formFieldIds(form);
   const bases    = combBases(form);
   return [
-    ...rows.filter(m => declared.has(m.field_id) || isCombCellOf(m.field_id, bases)),
+    ...rows.filter(m =>
+      declared.has(m.field_id) ||
+      isCombCellOf(m.field_id, bases) ||
+      isParagraphLineOf(m.field_id, declared)),
     ...cellsFromBaseBoxes(rows, form.combs ?? []),
   ];
 }

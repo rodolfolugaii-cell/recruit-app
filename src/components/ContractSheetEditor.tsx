@@ -29,7 +29,10 @@ import { supabase } from "@/lib/supabase";
 import {
   fetchAllMappings, resetPdfTemplateCache, TEMPLATE_BUCKET,
 } from "@/lib/pdfTemplates";
-import { getForm, mappingsForFormDef, templateImageName } from "@/lib/pdfForms";
+import {
+  getForm, mappingsForFormDef, paragraphGroupsFor, paragraphLabel, paragraphLineLabel,
+  templateImageName,
+} from "@/lib/pdfForms";
 import { cropForForm } from "@/lib/pdfTemplates";
 import { fullPageCrop, type Crop } from "@/lib/pdfCrop";
 import type { Id988aApplicant } from "@/lib/id988a";
@@ -66,10 +69,8 @@ function formFacts(formId: string) {
       // A comb is edited as one word, so its base id needs a name too
       ...(form.combs ?? []).map(c => [c.base, c.label]),
     ]) as Record<string, string>,
-    /** Lines that flow as one paragraph, so the editor can say so. */
-    PARAGRAPH_OF: Object.fromEntries(
-      form.paragraphs.flatMap(ids => ids.map(id => [id, ids])),
-    ) as Record<string, string[]>,
+    // Paragraphs are worked out from the placed boxes instead (paragraphGroupsFor),
+    // since PDF Mapper can make a box a paragraph and add lines to one
     /**
      * Rows printed as one box per letter (lib/pdfCombs) — the names, dates,
      * HKID numbers, contact details and travel document on ID 988A and 988B;
@@ -116,9 +117,72 @@ function fitOnSheet(text: string, size: number, maxW: number): { text: string; s
     s = Math.max(MIN_TEXT_SIZE, s - TEXT_SIZE_STEP);
   }
   if (textWidth(text, s) <= maxW) return { text, size: s };
+  return { text: clipOnSheet(text, s, maxW), size: s };
+}
+
+/** `text` as is if it fits `maxW` at `size`, else cut short with "…" — fitText(). */
+function clipOnSheet(text: string, size: number, maxW: number): string {
+  if (textWidth(text, size) <= maxW) return text;
   let t = text;
-  while (t.length > 1 && textWidth(`${t}…`, s) > maxW) t = t.slice(0, -1);
-  return { text: `${t}…`, size: s };
+  while (t.length > 1 && textWidth(`${t}…`, size) > maxW) t = t.slice(0, -1);
+  return `${t}…`;
+}
+
+/**
+ * A paragraph laid out as the export lays it out (wrapAcross + flowParagraphs):
+ * the answer wrapped a whole word at a time down the line boxes, the whole
+ * paragraph stepped down one size together until it fits, and only the last
+ * line cut short with "…" once even MIN_TEXT_SIZE will not hold it.
+ *
+ * `size` is the shared size when it had to shrink, or null when every line
+ * keeps its own configured size — exactly when the export records one.
+ */
+function flowOnSheet(
+  text: string,
+  boxes: { size: number; maxW: number }[],
+): { lines: string[]; size: number | null; overflow: boolean } {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (!words.length || !boxes.length) return { lines: boxes.map(() => ""), size: null, overflow: false };
+
+  const wrap = (size: number) => {
+    const lines: string[] = [];
+    let overflow = false;
+    let w = 0;
+    boxes.forEach((box, i) => {
+      if (w >= words.length) { lines.push(""); return; }
+      // The last line takes whatever is left, cut short if it has to be
+      if (i === boxes.length - 1) {
+        const rest = words.slice(w).join(" ");
+        const fitted = clipOnSheet(rest, size, box.maxW);
+        if (fitted !== rest) overflow = true;
+        lines.push(fitted);
+        w = words.length;
+        return;
+      }
+      let line = "";
+      while (w < words.length) {
+        const next = line ? `${line} ${words[w]}` : words[w];
+        if (textWidth(next, size) > box.maxW) {
+          // A single word wider than an empty line: take it, cut to fit
+          if (!line) { line = clipOnSheet(words[w], size, box.maxW); w++; overflow = true; }
+          break;
+        }
+        line = next;
+        w++;
+      }
+      lines.push(line);
+    });
+    return { lines, overflow };
+  };
+
+  const start = Math.min(...boxes.map(b => b.size));
+  let size = start;
+  let result = wrap(size);
+  while (result.overflow && size > MIN_TEXT_SIZE) {
+    size = Math.max(MIN_TEXT_SIZE, size - TEXT_SIZE_STEP);
+    result = wrap(size);
+  }
+  return { lines: result.lines, size: size !== start ? size : null, overflow: result.overflow };
 }
 
 type MoveState = { id: string; x: number; y: number } | null;
@@ -159,21 +223,44 @@ export default function ContractSheetEditor({
   onEmployerCreated: (e: Employer) => void;
   onCancelNewEmployer: () => void;
 }) {
-  const { form, PDF_W, PDF_H, PAGES, FIELD_TYPES, FIELD_LABELS, PARAGRAPH_OF, COMB_BASES } =
+  const { form, PDF_W, PDF_H, PAGES, FIELD_TYPES, FIELD_LABELS, COMB_BASES } =
     useMemo(() => formFacts(formId), [formId]);
+  const [mappings, setMappings] = useState<FieldMapping[]>([]);
 
-  /** What a click on this box edits: a comb's box edits its whole word. */
+  /**
+   * Every paragraph on the sheet, first line first — declared in the form's
+   * code, or a box made a paragraph in PDF Mapper, each with any lines added
+   * there. The same groups the export flows (paragraphGroupsFor).
+   */
+  const paraGroups = useMemo(() => paragraphGroupsFor(form, mappings), [form, mappings]);
+  /** Any line of a paragraph -> all of that paragraph's lines. */
+  const paragraphOf = useMemo(() => {
+    const out: Record<string, string[]> = {};
+    paraGroups.forEach(g => g.forEach(id => { out[id] = g; }));
+    return out;
+  }, [paraGroups]);
+
+  /** A box's name; a line added in PDF Mapper is named after its first line. */
+  const labelOf = useCallback(
+    (id: string) => FIELD_LABELS[id] ?? paragraphLineLabel(form, id) ?? id,
+    [FIELD_LABELS, form],
+  );
+
+  /**
+   * What a click on this box edits: a comb's box edits its whole word, and any
+   * line of a paragraph edits the whole paragraph — kept on its first line.
+   */
   const editTarget = useCallback((id: string): string => {
     const cell = parseCombCell(id);
-    return cell && COMB_BASES.has(cell.base) ? cell.base : id;
-  }, [COMB_BASES]);
+    if (cell && COMB_BASES.has(cell.base)) return cell.base;
+    return paragraphOf[id]?.[0] ?? id;
+  }, [COMB_BASES, paragraphOf]);
 
   /** Where a value sits in its box, matching stampFields exactly. */
   const alignOf = useCallback((m: FieldMapping): "left" | "center" => {
     if (m.align === "left" || m.align === "center") return m.align;
-    return PARAGRAPH_OF[m.field_id] ? "left" : "center";
-  }, [PARAGRAPH_OF]);
-  const [mappings, setMappings] = useState<FieldMapping[]>([]);
+    return paragraphOf[m.field_id] ? "left" : "center";
+  }, [paragraphOf]);
   const [defaultSize, setDefaultSize] = useState(8);
   const [images, setImages] = useState<Record<number, string>>({});
   const [page, setPage] = useState(1);
@@ -200,6 +287,8 @@ export default function ContractSheetEditor({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sheetRef  = useRef<HTMLDivElement | null>(null);
   const inputRef  = useRef<HTMLInputElement | null>(null);
+  // The paragraph editor's text box — several lines' worth, so not an input
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [showBoxes, setShowBoxes] = useState(true);
   const [zoom, setZoom] = useState(100);
   const zoomIn  = () => setZoom(z => ZOOM_LEVELS[Math.min(ZOOM_LEVELS.indexOf(z) + 1, ZOOM_LEVELS.length - 1)]);
@@ -313,10 +402,49 @@ export default function ContractSheetEditor({
     return out;
   }, [COMB_BASES, combCells, editingId, draft, valueOf]);
 
-  /** What a text box shows: a comb's box shows its one letter. */
+  /**
+   * A paragraph whose later lines were corrected one at a time — before a
+   * paragraph was edited as a whole — still shows, and prints, as typed.
+   */
+  const typedLineByLine = useCallback(
+    (lines: string[]) => lines.slice(1).some(id => id in overrides),
+    [overrides],
+  );
+
+  /**
+   * Each paragraph line's text and size, laid out as flowParagraphs() will lay
+   * it out: the answer wrapped a whole word at a time down the lines, shrunk
+   * together if it has to be. While a paragraph is being edited its lines
+   * follow the draft, so the wrap is seen as it is typed. `editOverflow` says
+   * the draft will not fit even at the smallest size.
+   */
+  const paraLayout = useMemo(() => {
+    const lines: Record<string, { text: string; size: number }> = {};
+    let editOverflow = false;
+    for (const group of paraGroups) {
+      const head = group[0];
+      const editingThis = editingId === head;
+      if (!editingThis && typedLineByLine(group)) continue;
+      const placed = group
+        .map(id => mappings.find(m => m.field_id === id))
+        .filter((m): m is FieldMapping => !!m);
+      if (!placed.length) continue;
+      const text = (editingThis ? draft : valueOf(head)).toUpperCase();
+      const flowed = flowOnSheet(text, placed.map(m => ({ size: sizeFor(m, defaultSize), maxW: m.w - 2 })));
+      placed.forEach((m, i) => {
+        lines[m.field_id] = { text: flowed.lines[i] ?? "", size: flowed.size ?? sizeFor(m, defaultSize) };
+      });
+      if (editingThis) editOverflow = flowed.overflow;
+    }
+    return { lines, editOverflow };
+  }, [paraGroups, editingId, draft, valueOf, typedLineByLine, mappings, defaultSize]);
+
+  /** What a text box shows: its line of a paragraph, its letter of a comb, or its value. */
   const shownOf = useCallback((id: string): string => (
-    id in combLetters ? combLetters[id] : valueOf(id)
-  ), [combLetters, valueOf]);
+    id in paraLayout.lines ? paraLayout.lines[id].text
+      : id in combLetters ? combLetters[id]
+      : valueOf(id)
+  ), [paraLayout, combLetters, valueOf]);
 
   const pageMappings = useMemo(
     () => mappings.filter(m => m.page === page),
@@ -343,11 +471,15 @@ export default function ContractSheetEditor({
     if (move) return;                    // a move is in progress; finish it first
     setCtxMenu(null);
     const target = editTarget(id);
-    // Another box of the comb already being typed into: carry on typing
-    if (target === editingId) { inputRef.current?.focus(); return; }
+    // Another box of the comb or paragraph already being typed into: carry on
+    if (target === editingId) { (textareaRef.current ?? inputRef.current)?.focus(); return; }
     setEditingId(target);
-    setDraft(valueOf(target));
-  }, [canEdit, move, valueOf, editTarget, editingId]);
+    // A paragraph corrected line by line before is picked up as one answer
+    const group = paragraphOf[target];
+    setDraft(group && group[0] === target && typedLineByLine(group)
+      ? group.map(valueOf).filter(Boolean).join(" ")
+      : valueOf(target));
+  }, [canEdit, move, valueOf, editTarget, editingId, paragraphOf, typedLineByLine]);
 
   /** Tick one of a Yes/No or unit pair, clearing whichever it excludes. */
   const toggleCheck = useCallback((id: string) => {
@@ -365,29 +497,35 @@ export default function ContractSheetEditor({
     if (!editingId) return;
     const id = editingId;
     const isComb = COMB_BASES.has(id);
-    // A comb word loses stray spaces: each one would cost a printed box
-    const text = isComb ? draft.trim().replace(/\s+/g, " ") : draft;
+    const group  = paragraphOf[id]?.[0] === id ? paragraphOf[id] : null;
+    // A comb word loses stray spaces (each would cost a printed box), and a
+    // paragraph's spacing is the wrap's to decide
+    const tidy = (s: string) => s.trim().replace(/\s+/g, " ");
+    const text = isComb || group ? tidy(draft) : draft;
     setOverrides(prev => {
       const next = { ...prev };
       const auto = typeof computed[id] === "string" ? (computed[id] as string) : "";
       // Typing the automatic value back is a way of asking for it to stay
       // automatic, so the override is dropped rather than frozen at today's text
-      if (text === (isComb ? auto.trim().toUpperCase() : auto)) delete next[id];
+      const autoAsTyped = isComb ? tidy(auto).toUpperCase() : group ? tidy(auto) : auto;
+      if (text === autoAsTyped) delete next[id];
       else next[id] = text;
       // Letters once typed into single boxes of this comb are superseded by the word
       if (isComb) {
         for (const k of Object.keys(next)) if (parseCombCell(k)?.base === id) delete next[k];
       }
+      // So are lines once corrected one at a time: the paragraph wraps as a whole
+      if (group) group.slice(1).forEach(k => { delete next[k]; });
       return next;
     });
     setDirty(true);
     setEditingId(null);
-  }, [editingId, draft, computed, COMB_BASES]);
+  }, [editingId, draft, computed, COMB_BASES, paragraphOf]);
 
   const cancelEdit = useCallback(() => setEditingId(null), []);
 
   useEffect(() => {
-    if (editingId) inputRef.current?.focus();
+    if (editingId) (textareaRef.current ?? inputRef.current)?.focus();
   }, [editingId]);
 
   /* ── Moving ──────────────────────────────────────────────────────────────── */
@@ -422,15 +560,17 @@ export default function ContractSheetEditor({
   }, []);
 
   const clearOverride = useCallback((id: string) => {
+    // A paragraph goes back to automatic as a whole, any line typed singly too
+    const ids = paragraphOf[id] ?? [id];
     setOverrides(prev => {
-      if (!(id in prev)) return prev;
+      if (!ids.some(k => k in prev)) return prev;
       const next = { ...prev };
-      delete next[id];
+      ids.forEach(k => { delete next[k]; });
       return next;
     });
     setDirty(true);
     setCtxMenu(null);
-  }, []);
+  }, [paragraphOf]);
 
   /** Drag the box under the pointer while a move is armed. */
   const onMoveHandleDown = useCallback((e: React.MouseEvent) => {
@@ -587,19 +727,31 @@ export default function ContractSheetEditor({
     );
   }
 
-  // A comb word has no box of its own, so its editor anchors to the row of
-  // boxes on this sheet, spanning the first to the last.
-  const editingComb = !!editingId && COMB_BASES.has(editingId);
+  // Combs and paragraphs are edited as a whole, in a text box under their
+  // boxes, which stay on show and fill as it is typed. Anything else is typed
+  // straight into its own box.
+  const editingComb      = !!editingId && COMB_BASES.has(editingId);
+  const editingParagraph = !!editingId && paragraphOf[editingId]?.[0] === editingId;
+  const editingGroup     = editingComb || editingParagraph;
+
+  /** One box spanning `boxes`, for the editor to anchor under. */
+  const spanOf = (boxes: FieldMapping[]): FieldMapping | null => {
+    if (!boxes.length) return null;
+    const left   = Math.min(...boxes.map(c => c.x));
+    const top    = Math.min(...boxes.map(c => c.y));
+    const right  = Math.max(...boxes.map(c => c.x + c.w));
+    const bottom = Math.max(...boxes.map(c => c.y + c.h));
+    return { ...boxes[0], x: left, y: top, w: right - left, h: bottom - top };
+  };
   const editingBox: FieldMapping | null = (() => {
     if (!editingId) return null;
-    if (editingComb) {
-      const cells = combCells(editingId).filter(c => c.page === page);
-      if (!cells.length) return null;
-      const left   = Math.min(...cells.map(c => c.x));
-      const top    = Math.min(...cells.map(c => c.y));
-      const right  = Math.max(...cells.map(c => c.x + c.w));
-      const bottom = Math.max(...cells.map(c => c.y + c.h));
-      return { ...cells[0], x: left, y: top, w: right - left, h: bottom - top };
+    if (editingComb) return spanOf(combCells(editingId).filter(c => c.page === page));
+    if (editingParagraph) {
+      return spanOf(paragraphOf[editingId]
+        .map(id => mappings.find(m => m.field_id === id))
+        .filter((m): m is FieldMapping => !!m)
+        .map(boxOf)
+        .filter(m => m.page === page));
     }
     const m = mappings.find(x => x.field_id === editingId);
     return m ? boxOf(m) : null;
@@ -607,18 +759,23 @@ export default function ContractSheetEditor({
   // More letters than boxes: say so while typing, since the rest won't print
   const combBoxCount = editingComb && editingId ? combCells(editingId).length : 0;
   const combOverflow = editingComb ? draft.trim().replace(/\s+/g, " ").length - combBoxCount : 0;
+  const editNote = editingComb && combOverflow > 0
+    ? `${combOverflow} letter${combOverflow === 1 ? "" : "s"} past the last box won’t print`
+    : editingParagraph && paraLayout.editOverflow
+      ? "Too long for these lines — the end won’t print. Add a line in PDF Mapper."
+      : undefined;
 
   // A value longer than its box widens the text box while it is typed, so the
   // whole of it stays readable: centred on the box (or growing rightwards from
   // a left-aligned one) and kept on the page. What prints is still shrunk to
   // the box itself, as the sheet shows once the edit is applied.
-  const editW = editingBox && !editingComb
+  const editW = editingBox && !editingGroup
     ? Math.min(PDF_W, Math.max(
         editingBox.w,
         textWidth(draft.toUpperCase(), sizeFor(editingBox, defaultSize)) + 8,
       ))
     : 0;
-  const editX = editingBox && !editingComb
+  const editX = editingBox && !editingGroup
     ? Math.max(0, Math.min(PDF_W - editW,
         alignOf(editingBox) === "left"
           ? editingBox.x
@@ -813,14 +970,16 @@ export default function ContractSheetEditor({
           const isEditing = editingId === id;
           const box  = isMoving ? { ...m, x: move.x, y: move.y } : m;
 
-          // The editing input is rendered separately, on top of everything
-          if (isEditing) return null;
+          // The editing input is rendered separately, on top of everything —
+          // except a paragraph's first line, which stays to show the wrap
+          if (isEditing && !editingGroup) return null;
 
-          // A comb box counts as edited when its word is; while the word is
-          // being typed, every box of the row lights up together
-          const edited = editTarget(id) in overrides;
+          // A comb box or paragraph line counts as edited when its word or
+          // paragraph is (or, from before, the line itself); while that is
+          // being typed, every box of it lights up together
+          const edited = editTarget(id) in overrides || id in overrides;
           const nudged = id in positions;
-          const inEditedComb = !!editingId && editingId !== id && editTarget(id) === editingId;
+          const inEditedComb = editingGroup && editTarget(id) === editingId;
           const style: React.CSSProperties = {
             position: "absolute",
             left:   `${(box.x / PDF_W) * 100}%`,
@@ -878,17 +1037,18 @@ export default function ContractSheetEditor({
           }
 
           const text = shownOf(id).toUpperCase();
-          // Shrunk to fit its box exactly as the export will print it. Lines of
-          // a flowed paragraph are left alone: the export wraps those across
-          // the run of lines rather than shrinking one line on its own.
-          const fitted = PARAGRAPH_OF[id]
-            ? { text, size: sizeFor(m, defaultSize) }
-            : fitOnSheet(text, sizeFor(m, defaultSize), m.w - 2);
+          // Shrunk to fit its box exactly as the export will print it. A
+          // paragraph line is already laid out with the rest of its paragraph
+          // (paraLayout); one corrected line by line before shows as typed.
+          const fitted = paraLayout.lines[id]
+            ?? (paragraphOf[id]
+              ? { text, size: sizeFor(m, defaultSize) }
+              : fitOnSheet(text, sizeFor(m, defaultSize), m.w - 2));
           return (
             <div
               key={id}
               style={{ ...style, cursor: canEdit(id) ? (isMoving ? "grab" : "text") : "default" }}
-              title={`${FIELD_LABELS[id] ?? id}${edited ? " — edited" : ""}${nudged ? " — moved" : ""}${
+              title={`${labelOf(id)}${edited ? " — edited" : ""}${nudged ? " — moved" : ""}${
                 fitted.text !== text ? `\n${text}` : ""}`}
               onMouseDown={e => {
                 if (isMoving) { onMoveHandleDown(e); return; }
@@ -938,19 +1098,34 @@ export default function ContractSheetEditor({
           );
         })}
 
-        {/* ── Comb editor: the word is typed in the chip under the row, and the
-               boxes above fill a letter each as it goes ── */}
-        {editingBox && pxPerPt > 0 && editingComb && (
+        {/* ── Comb and paragraph editor: the whole word or answer is typed in
+               the chip under its boxes, which fill above as it goes — a letter
+               each for a comb, wrapped a whole word at a time for a paragraph ── */}
+        {editingBox && pxPerPt > 0 && editingGroup && (
           <FloatingChip
             pageW={PDF_W} pageH={PDF_H}
             box={editingBox}
-            label={FIELD_LABELS[editingId!] ?? editingId!}
-            note={combOverflow > 0
-              ? `${combOverflow} letter${combOverflow === 1 ? "" : "s"} past the last box won’t print`
-              : undefined}
+            label={editingParagraph ? paragraphLabel(form, editingId!) : labelOf(editingId!)}
+            note={editNote}
             onApply={commitEdit}
             onCancel={cancelEdit}
-            input={
+            input={editingParagraph ? (
+              <textarea
+                ref={textareaRef}
+                value={draft}
+                onChange={e => setDraft(e.target.value)}
+                onMouseDown={e => e.stopPropagation()}
+                onKeyDown={e => {
+                  // The wrap decides where lines break, so Enter applies rather
+                  // than starting a line of its own
+                  if (e.key === "Enter") { e.preventDefault(); commitEdit(); }
+                  if (e.key === "Escape") { e.preventDefault(); cancelEdit(); }
+                }}
+                aria-label={paragraphLabel(form, editingId!)}
+                rows={2}
+                className="w-80 resize-none rounded bg-white px-1.5 py-0.5 text-[12px] leading-snug text-gray-900 outline-none whitespace-normal"
+              />
+            ) : (
               <input
                 ref={inputRef}
                 value={draft}
@@ -960,16 +1135,16 @@ export default function ContractSheetEditor({
                   if (e.key === "Enter") { e.preventDefault(); commitEdit(); }
                   if (e.key === "Escape") { e.preventDefault(); cancelEdit(); }
                 }}
-                aria-label={FIELD_LABELS[editingId!] ?? editingId!}
+                aria-label={labelOf(editingId!)}
                 spellCheck={false}
                 className="w-48 rounded bg-white px-1.5 py-0.5 text-[12px] font-semibold tracking-wider text-gray-900 outline-none"
               />
-            }
+            )}
           />
         )}
 
         {/* ── Inline editor, positioned exactly over its box ── */}
-        {editingBox && pxPerPt > 0 && !editingComb && (
+        {editingBox && pxPerPt > 0 && !editingGroup && (
           <>
             <input
               ref={inputRef}
@@ -995,10 +1170,7 @@ export default function ContractSheetEditor({
             <FloatingChip
               pageW={PDF_W} pageH={PDF_H}
               box={editingBox}
-              label={FIELD_LABELS[editingId!] ?? editingId!}
-              note={PARAGRAPH_OF[editingId!]
-                ? "Editing this takes the whole paragraph off auto-wrap"
-                : undefined}
+              label={labelOf(editingId!)}
               onApply={commitEdit}
               onCancel={cancelEdit}
             />
@@ -1010,7 +1182,7 @@ export default function ContractSheetEditor({
           <FloatingChip
               pageW={PDF_W} pageH={PDF_H}
             box={{ ...boxOf(mappings.find(m => m.field_id === move.id)!), x: move.x, y: move.y }}
-            label={`${FIELD_LABELS[move.id] ?? move.id} — ${move.x}, ${move.y}`}
+            label={`${labelOf(move.id)} — ${move.x}, ${move.y}`}
             onApply={applyMove}
             onCancel={cancelMove}
           />
@@ -1028,7 +1200,7 @@ export default function ContractSheetEditor({
             onMouseDown={e => e.stopPropagation()}
           >
             <p className="px-3 py-1.5 text-[11px] font-semibold text-gray-400 uppercase tracking-wide truncate">
-              {FIELD_LABELS[ctxMenu.id] ?? ctxMenu.id}
+              {labelOf(ctxMenu.id)}
             </p>
             <button
               onClick={() => beginMove(ctxMenu.id)}
@@ -1038,7 +1210,8 @@ export default function ContractSheetEditor({
               onClick={() => beginEdit(ctxMenu.id)}
               className="w-full text-left px-3 py-1.5 hover:bg-gray-100 text-gray-700"
             >Edit text</button>
-            {editTarget(ctxMenu.id) in overrides && (
+            {/* A paragraph counts as corrected if any of its lines is */}
+            {(paragraphOf[ctxMenu.id] ?? [editTarget(ctxMenu.id)]).some(k => k in overrides) && (
               <button
                 onClick={() => clearOverride(editTarget(ctxMenu.id))}
                 className="w-full text-left px-3 py-1.5 hover:bg-gray-100 text-gray-700"
