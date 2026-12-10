@@ -33,7 +33,7 @@ import { getForm, mappingsForFormDef, templateImageName } from "@/lib/pdfForms";
 import { cropForForm } from "@/lib/pdfTemplates";
 import { fullPageCrop, type Crop } from "@/lib/pdfCrop";
 import type { Id988aApplicant } from "@/lib/id988a";
-import { sizeFor, type FieldMapping } from "@/lib/pdfDraw";
+import { MIN_TEXT_SIZE, TEXT_SIZE_STEP, sizeFor, type FieldMapping } from "@/lib/pdfDraw";
 import { parseCombCell } from "@/lib/pdfCombs";
 import {
   saveContractFieldEdits, needsFieldEditsMigration,
@@ -87,6 +87,38 @@ export type SheetApplicant = Id988aApplicant;
  *  judged against a printed rule, and that needs more magnification than placing
  *  one does. */
 const ZOOM_LEVELS = [50, 75, 100, 125, 150, 200, 250, 300, 400, 500];
+
+/* ── Text that fits its box, the way the export draws it ─────────────────────
+   stampFields() never lets a value spill out of its box: fitValue() steps the
+   size down by TEXT_SIZE_STEP until the value fits, and only truncates with
+   "…" once it reaches MIN_TEXT_SIZE. The sheet used to draw every value at full
+   size and clip it, so a long name looked cut off at both ends when the PDF
+   actually prints it whole, just smaller. The sheet now steps down the same
+   way, measured in the browser's Helvetica (or Arial, whose widths match). */
+const SHEET_FONT = "Helvetica, Arial, sans-serif";
+let measureCtx: CanvasRenderingContext2D | null = null;
+
+/** Width of `text` at `size`, in the same units as `size` — points here. */
+function textWidth(text: string, size: number): number {
+  if (typeof document === "undefined") return 0;
+  measureCtx ??= document.createElement("canvas").getContext("2d");
+  if (!measureCtx) return 0;
+  measureCtx.font = `${size}px ${SHEET_FONT}`;
+  return measureCtx.measureText(text).width;
+}
+
+/** The text and size a value prints at in a box `maxW` points wide. */
+function fitOnSheet(text: string, size: number, maxW: number): { text: string; size: number } {
+  if (!text || maxW <= 0) return { text, size };
+  let s = size;
+  while (textWidth(text, s) > maxW && s > MIN_TEXT_SIZE) {
+    s = Math.max(MIN_TEXT_SIZE, s - TEXT_SIZE_STEP);
+  }
+  if (textWidth(text, s) <= maxW) return { text, size: s };
+  let t = text;
+  while (t.length > 1 && textWidth(`${t}…`, s) > maxW) t = t.slice(0, -1);
+  return { text: `${t}…`, size: s };
+}
 
 type MoveState = { id: string; x: number; y: number } | null;
 type CtxMenu   = { id: string; x: number; y: number } | null;
@@ -575,6 +607,23 @@ export default function ContractSheetEditor({
   const combBoxCount = editingComb && editingId ? combCells(editingId).length : 0;
   const combOverflow = editingComb ? draft.trim().replace(/\s+/g, " ").length - combBoxCount : 0;
 
+  // A value longer than its box widens the text box while it is typed, so the
+  // whole of it stays readable: centred on the box (or growing rightwards from
+  // a left-aligned one) and kept on the page. What prints is still shrunk to
+  // the box itself, as the sheet shows once the edit is applied.
+  const editW = editingBox && !editingComb
+    ? Math.min(PDF_W, Math.max(
+        editingBox.w,
+        textWidth(draft.toUpperCase(), sizeFor(editingBox, defaultSize)) + 8,
+      ))
+    : 0;
+  const editX = editingBox && !editingComb
+    ? Math.max(0, Math.min(PDF_W - editW,
+        alignOf(editingBox) === "left"
+          ? editingBox.x
+          : editingBox.x + (editingBox.w - editW) / 2))
+    : 0;
+
   return (
     <div className="p-4">
       {/* ── Describing a new employer onto the sheet ── */}
@@ -827,12 +876,19 @@ export default function ContractSheetEditor({
             );
           }
 
-          const text = shownOf(id);
+          const text = shownOf(id).toUpperCase();
+          // Shrunk to fit its box exactly as the export will print it. Lines of
+          // a flowed paragraph are left alone: the export wraps those across
+          // the run of lines rather than shrinking one line on its own.
+          const fitted = PARAGRAPH_OF[id]
+            ? { text, size: sizeFor(m, defaultSize) }
+            : fitOnSheet(text, sizeFor(m, defaultSize), m.w - 2);
           return (
             <div
               key={id}
               style={{ ...style, cursor: canEdit(id) ? (isMoving ? "grab" : "text") : "default" }}
-              title={`${FIELD_LABELS[id] ?? id}${edited ? " — edited" : ""}${nudged ? " — moved" : ""}`}
+              title={`${FIELD_LABELS[id] ?? id}${edited ? " — edited" : ""}${nudged ? " — moved" : ""}${
+                fitted.text !== text ? `\n${text}` : ""}`}
               onMouseDown={e => {
                 if (isMoving) { onMoveHandleDown(e); return; }
                 e.stopPropagation();
@@ -871,10 +927,12 @@ export default function ContractSheetEditor({
               <span
                 className="whitespace-nowrap leading-none text-gray-900"
                 style={{
-                  fontSize: `${sizeFor(m, defaultSize) * pxPerPt}px`,
+                  // The face the fit was measured in, and the one the PDF uses
+                  fontFamily: SHEET_FONT,
+                  fontSize: `${fitted.size * pxPerPt}px`,
                   paddingBottom: `${2 * pxPerPt}px`,
                 }}
-              >{text.toUpperCase()}</span>
+              >{fitted.text}</span>
             </div>
           );
         })}
@@ -923,10 +981,11 @@ export default function ContractSheetEditor({
               }}
               style={{
                 position: "absolute",
-                left:   `${(editingBox.x / PDF_W) * 100}%`,
+                left:   `${(editX / PDF_W) * 100}%`,
                 top:    `${(editingBox.y / PDF_H) * 100}%`,
-                width:  `${(editingBox.w / PDF_W) * 100}%`,
+                width:  `${(editW / PDF_W) * 100}%`,
                 height: `${(editingBox.h / PDF_H) * 100}%`,
+                fontFamily: SHEET_FONT,
                 fontSize: `${sizeFor(editingBox, defaultSize) * pxPerPt}px`,
                 zIndex: 40,
               }}
