@@ -46,6 +46,12 @@ const MAX_TXT_SIZE     = 24;
 // Reserved row that stores the global default size (never stamped on the PDF)
 const SETTINGS_ROW_ID  = "__settings__";
 
+// ── Undo ─────────────────────────────────────────────────────────────────────
+// Changes closer together than this are one step (a drag, a held arrow key)
+const HISTORY_GAP_MS = 600;
+// Steps kept; the oldest is dropped beyond this
+const HISTORY_LIMIT  = 100;
+
 // ── pdfjs loaded from CDN at runtime (no npm install) ────────────────────────
 const PDFJS_CDN = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174";
 
@@ -268,6 +274,11 @@ export default function PdfMapper() {
   // so the key handler only swallows the shortcut when it did something.
   const copySelectionRef = useRef<() => boolean>(() => false);
   const pasteBoxesRef    = useRef<() => boolean>(() => false);
+  // Ctrl+Z / Ctrl+Y — see "Undo / redo" below
+  const undoRef = useRef<() => boolean>(() => false);
+  const redoRef = useRef<() => boolean>(() => false);
+  // Set just before a change that must not become an undo step (load, undo, redo)
+  const skipHistoryRef = useRef(false);
   const marqueeRef = useRef<{ x0: number; y0: number } | null>(null);
   // The band's latest extent, so mouseup can select without waiting on a render
   const marqueeNowRef = useRef<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
@@ -550,6 +561,8 @@ export default function PdfMapper() {
       });
       setSavedSnap(snap);
 
+      // Loading is where history starts, not a step that can be undone
+      skipHistoryRef.current = true;
       setMappings(map);
       showMsg(carried
         ? `Loaded ${Object.keys(map).length} mappings — Boy/s and Girl/s are now a count box + an Age/s box. Place the 2 new Age/s boxes, then Save All.`
@@ -731,6 +744,79 @@ export default function PdfMapper() {
   // Keep mappingsRef in sync so drag callbacks always read the latest positions
   useEffect(() => { mappingsRef.current = mappings; }, [mappings]);
 
+  /* ── Undo / redo ─────────────────────────────────────────────────────────
+     A snapshot of every box is kept from the start of each burst of changes.
+     A drag, a resize or a held arrow key fires many updates in a row, so any
+     change within HISTORY_GAP_MS of the one before belongs to the same step —
+     one Undo takes back the whole gesture, not a pixel of it.
+
+     Covers everything done to boxes on any form: placing, moving, sizing,
+     text size and alignment, clearing, pasting, importing. Not the crop
+     window or the default text size, which have their own controls. An undo
+     is an edit like any other: Save All stores it, and an undone box that was
+     already saved is deleted by Save All. */
+  const undoStackRef    = useRef<Record<string, Mapping>[]>([]);
+  const redoStackRef    = useRef<Record<string, Mapping>[]>([]);
+  const prevMappingsRef = useRef(mappings);
+  const lastChangeAtRef = useRef(0);
+  const [historyDepth, setHistoryDepth] = useState({ undo: 0, redo: 0 });
+  const syncHistoryDepth = useCallback(() => setHistoryDepth({
+    undo: undoStackRef.current.length,
+    redo: redoStackRef.current.length,
+  }), []);
+
+  useEffect(() => {
+    const before = prevMappingsRef.current;
+    prevMappingsRef.current = mappings;
+    if (before === mappings) return;
+    // A load, an undo or a redo: not a new step
+    if (skipHistoryRef.current) { skipHistoryRef.current = false; return; }
+
+    const now = Date.now();
+    if (now - lastChangeAtRef.current > HISTORY_GAP_MS) {
+      undoStackRef.current.push(before);
+      if (undoStackRef.current.length > HISTORY_LIMIT) undoStackRef.current.shift();
+      redoStackRef.current = [];         // a new edit ends the redo trail
+      syncHistoryDepth();
+    }
+    lastChangeAtRef.current = now;
+  }, [mappings, syncHistoryDepth]);
+
+  const stepHistory = useCallback((direction: "undo" | "redo"): boolean => {
+    const from = direction === "undo" ? undoStackRef : redoStackRef;
+    const to   = direction === "undo" ? redoStackRef : undoStackRef;
+    const target = from.current.pop();
+    if (!target) return false;
+
+    const current = prevMappingsRef.current;
+    to.current.push(current);
+    if (target !== current) {
+      skipHistoryRef.current = true;
+      setMappings(target);
+    }
+    lastChangeAtRef.current = 0;         // the next edit starts a fresh step
+    setSelection(sel => sel.filter(id => target[id]));
+    setCtxMenu(null);
+    syncHistoryDepth();
+
+    // Say where it happened when that is not the form on screen
+    const changed = [...new Set([...Object.keys(current), ...Object.keys(target)])]
+      .filter(id => current[id] !== target[id]);
+    const owner = changed.some(id => formOwnsField(form, id))
+      ? null
+      : FORMS.find(f => changed.some(id => formOwnsField(f, id)));
+    showMsg(`${direction === "undo" ? "Undone" : "Redone"}` +
+      (changed.length ? ` — ${changed.length} box${changed.length === 1 ? "" : "es"}` : "") +
+      (owner ? ` on ${owner.label}` : "") +
+      ". Save All to keep it.");
+    return true;
+  }, [form, syncHistoryDepth]);
+
+  useEffect(() => {
+    undoRef.current = () => stepHistory("undo");
+    redoRef.current = () => stepHistory("redo");
+  }, [stepHistory]);
+
   // ── Drag existing markers to reposition ──────────────────────────────────────
   // Uses direct DOM updates during the drag (no React re-renders) for butter-smooth
   // movement, then commits the final PDF coordinate to React state on mouseup.
@@ -852,6 +938,19 @@ export default function PdfMapper() {
       }
       if ((e.key === "Delete" || e.key === "Backspace") && selectionRef.current.length) {
         e.preventDefault(); deleteSelectionRef.current(); return;
+      }
+
+      // Ctrl/Cmd+Z undoes; Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z redoes
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === "z" && !e.shiftKey) {
+          if (undoRef.current()) e.preventDefault();
+          return;
+        }
+        if (k === "y" || (k === "z" && e.shiftKey)) {
+          if (redoRef.current()) e.preventDefault();
+          return;
+        }
       }
 
       // Ctrl/Cmd+C copies the selected boxes, Ctrl/Cmd+V pastes duplicates.
@@ -1896,6 +1995,22 @@ export default function PdfMapper() {
                 {pageImages[p] && !imgFailed[p] && <span className="ml-1.5 w-1.5 h-1.5 bg-green-400 rounded-full inline-block" />}
               </button>
             ))}
+
+            {/* Undo / redo — every change to the boxes, on any form */}
+            <div className="flex items-center gap-1 ml-1">
+              <button
+                onClick={() => stepHistory("undo")}
+                disabled={!historyDepth.undo}
+                title="Undo the last change to the boxes (Ctrl+Z)"
+                className="px-3 py-1.5 text-sm font-medium rounded-lg bg-white text-slate-600 border border-slate-300 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-colors"
+              >↶ Undo</button>
+              <button
+                onClick={() => stepHistory("redo")}
+                disabled={!historyDepth.redo}
+                title="Redo what was undone (Ctrl+Y or Ctrl+Shift+Z)"
+                className="px-3 py-1.5 text-sm font-medium rounded-lg bg-white text-slate-600 border border-slate-300 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-colors"
+              >↷ Redo</button>
+            </div>
 
             <div className="flex-1" />
 
