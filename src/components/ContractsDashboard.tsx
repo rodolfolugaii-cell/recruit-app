@@ -12,13 +12,13 @@
  * so there is no employer link here (see lib/contracts).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import ContractTermsForm from "@/components/ContractTermsForm";
 import Pagination from "@/components/Pagination";
 import { pageCountFor, pageSlice } from "@/lib/pagedCache";
 import { supabase } from "@/lib/supabase";
 import {
-  fetchContracts, signingLink, signingProgress, updateContract,
+  CONTRACT_STATUSES, fetchContracts, signingLink, signingProgress, updateContract,
   type Contract,
 } from "@/lib/contracts";
 import { employerInitials, employerTint, fetchEmployers, type Employer } from "@/lib/employers";
@@ -31,6 +31,59 @@ const STATUS_STYLE: Record<string, string> = {
   "Partly Signed": "bg-amber-100 text-amber-800",
   Signed:          "bg-emerald-100 text-emerald-800",
 };
+
+/* ── Folders in the address bar ───────────────────────────────────────────────
+   The open folder is ?employer=<id> in the URL, so the browser's Back button
+   returns to the folders and a folder can be bookmarked or sent to a colleague.
+   Read with useSyncExternalStore rather than Next's useSearchParams, which
+   would need a Suspense boundary around the whole page to build. */
+const FOLDER_PARAM   = "employer";
+const NO_EMPLOYER    = "none";               // the folder for contracts with no employer
+const LOCATION_EVENT = "contracts:location";  // pushState fires no event of its own
+
+function subscribeToLocation(onChange: () => void) {
+  window.addEventListener("popstate", onChange);
+  window.addEventListener(LOCATION_EVENT, onChange);
+  return () => {
+    window.removeEventListener("popstate", onChange);
+    window.removeEventListener(LOCATION_EVENT, onChange);
+  };
+}
+
+function folderInLocation(): string | null {
+  return new URLSearchParams(window.location.search).get(FOLDER_PARAM);
+}
+
+function goToFolder(key: string | null) {
+  const url = new URL(window.location.href);
+  if (key) url.searchParams.set(FOLDER_PARAM, key);
+  else url.searchParams.delete(FOLDER_PARAM);
+  window.history.pushState(null, "", url);
+  window.dispatchEvent(new Event(LOCATION_EVENT));
+}
+
+const NO_EMPLOYER_TINT = { bg: "bg-gray-100", text: "text-gray-500", ring: "ring-gray-200" };
+
+/** A folder shape in the employer's colour, carrying their logo or initials. */
+function FolderIcon({ emp, size = "lg" }: { emp: Employer | null; size?: "lg" | "sm" }) {
+  const tint = emp ? employerTint(emp.name) : NO_EMPLOYER_TINT;
+  const box  = size === "lg" ? "w-14 h-12" : "w-8 h-7";
+  return (
+    <div className={`relative flex-shrink-0 ${box}`} aria-hidden="true">
+      <div className={`absolute left-0 top-0 w-[45%] h-[28%] rounded-t-md ${tint.bg} brightness-95`} />
+      <div className={`absolute inset-x-0 top-[18%] bottom-0 rounded-md rounded-tl-none ring-1 ${tint.bg} ${tint.ring} flex items-center justify-center overflow-hidden`}>
+        {emp?.logo_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={emp.logo_url} alt="" className={`${size === "lg" ? "w-7 h-7" : "w-4 h-4"} rounded object-cover`} />
+        ) : (
+          <span className={`${size === "lg" ? "text-xs" : "text-[8px]"} font-black ${tint.text}`}>
+            {emp ? employerInitials(emp.name) : "?"}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /** A signing link with a copy button. Read-only — the token is never editable. */
 function LinkRow({
@@ -171,8 +224,62 @@ export default function ContractsDashboard() {
     [contracts],
   );
 
-  const pageCount = pageCountFor(sorted.length);
+  /* ── Folders: one per employer ─────────────────────────────────────────────
+     The page opens on a folder for each employer, like a file browser, and a
+     folder holds that employer's contracts. Contracts with no employer, or one
+     no longer on record, share a "No employer" folder, listed last. Folders go
+     A–Z; inside one the order is the old one, anything not yet signed first. */
+  const folders = useMemo(() => {
+    const groups = new Map<string, Contract[]>();
+    for (const c of sorted) {
+      const key = c.employer_id && employers.has(c.employer_id) ? c.employer_id : NO_EMPLOYER;
+      const list = groups.get(key);
+      if (list) list.push(c);
+      else groups.set(key, [c]);
+    }
+    return [...groups.entries()]
+      .map(([key, list]) => {
+        const emp = key === NO_EMPLOYER ? null : employers.get(key) ?? null;
+        const counts: Record<string, number> = {};
+        list.forEach(c => { counts[c.status] = (counts[c.status] ?? 0) + 1; });
+        return {
+          key, emp, contracts: list, counts,
+          name: emp?.name ?? "No employer",
+          latest: list.reduce((m, c) => (c.created_at > m ? c.created_at : m), ""),
+        };
+      })
+      .sort((a, b) =>
+        ((a.key === NO_EMPLOYER ? 1 : 0) - (b.key === NO_EMPLOYER ? 1 : 0)) ||
+        a.name.localeCompare(b.name));
+  }, [sorted, employers]);
+
+  // Search the folders by employer name or ID, or by a helper inside one
+  const [query, setQuery] = useState("");
+  const [folderPage, setFolderPage] = useState(1);
+  const shownFolders = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return folders;
+    return folders.filter(f =>
+      f.name.toLowerCase().includes(q) ||
+      (f.emp?.employer_code ?? "").toLowerCase().includes(q) ||
+      f.contracts.some(c => (helpers.get(c.applicant_id)?.full_name ?? "").toLowerCase().includes(q)));
+  }, [folders, query, helpers]);
+
+  // The open folder, from the address bar — null while showing the folders
+  const folder = useSyncExternalStore(subscribeToLocation, folderInLocation, () => null);
+  const openFolder = (key: string) => {
+    goToFolder(key);
+    setPage(1);
+    rootRef.current?.scrollIntoView({ block: "start" });
+  };
+  const closeFolder = () => goToFolder(null);
+
+  const openGroup     = folder ? folders.find(f => f.key === folder) ?? null : null;
+  const openContracts = openGroup?.contracts ?? [];
+  const pageCount = pageCountFor(openContracts.length);
   const pageNow   = Math.min(page, pageCount);
+  const folderPageCount = pageCountFor(shownFolders.length);
+  const folderPageNow   = Math.min(folderPage, folderPageCount);
 
   if (loading) return <div className="text-gray-500 text-sm">Loading contracts…</div>;
 
@@ -188,14 +295,105 @@ export default function ContractsDashboard() {
           <h3 className="font-semibold text-gray-800">No contracts yet</h3>
           <p className="mt-1 text-sm text-gray-500 max-w-md mx-auto">
             Assign a helper to an employer in <span className="font-medium">For Review</span>,
-            then create her contract from the same panel. It will appear here with a
-            signing link for each party.
+            then create her contract from the same panel. It will appear here, in
+            that employer&apos;s folder, with the helper&apos;s signing link.
           </p>
         </div>
       )}
 
+      {/* ── The folders: one per employer ── */}
+      {!folder && contracts.length > 0 && (
+        <>
+          <div className="mb-5 flex flex-wrap items-center gap-3">
+            <input
+              value={query}
+              onChange={e => { setQuery(e.target.value); setFolderPage(1); }}
+              placeholder="Search employer, employer ID or helper…"
+              aria-label="Search employers"
+              className="w-full sm:w-80 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
+            />
+            <span className="text-xs text-gray-500">
+              {folders.length} employer{folders.length === 1 ? "" : "s"} · {contracts.length} contract{contracts.length === 1 ? "" : "s"}
+            </span>
+          </div>
+
+          {!shownFolders.length && (
+            <p className="text-sm text-gray-500">No employer or helper matches “{query.trim()}”.</p>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            {pageSlice(shownFolders, folderPageNow).map(f => (
+              <button
+                key={f.key}
+                onClick={() => openFolder(f.key)}
+                title={`Open ${f.name}`}
+                className="group text-left bg-white rounded-xl border border-gray-200 shadow-sm p-4 flex items-start gap-3 hover:shadow-md hover:border-gray-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition"
+              >
+                <FolderIcon emp={f.emp} />
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-bold text-gray-900 truncate group-hover:text-blue-700 transition-colors">{f.name}</h3>
+                  <p className="text-xs text-gray-500 truncate">
+                    {f.emp?.employer_code ? `ID ${f.emp.employer_code} · ` : ""}
+                    {f.contracts.length} contract{f.contracts.length === 1 ? "" : "s"}
+                    {f.emp?.deleted_at ? " · in Trash" : ""}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {CONTRACT_STATUSES.filter(s => f.counts[s]).map(s => (
+                      <span key={s} className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold ${STATUS_STYLE[s]}`}>
+                        {f.counts[s]} {s}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                {f.latest && (
+                  <span className="text-[10px] text-gray-400 whitespace-nowrap" title="Most recent contract in this folder">
+                    {new Date(f.latest).toLocaleDateString()}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <Pagination
+            page={folderPageNow}
+            pageCount={folderPageCount}
+            total={shownFolders.length}
+            onChange={p => { setFolderPage(p); rootRef.current?.scrollIntoView({ block: "start" }); }}
+          />
+        </>
+      )}
+
+      {/* ── Inside a folder: that employer's contracts ── */}
+      {folder && contracts.length > 0 && (
+        <>
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            <button
+              onClick={closeFolder}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+            >
+              ← All employers
+            </button>
+            <span className="text-gray-300">/</span>
+            <FolderIcon emp={openGroup?.emp ?? null} size="sm" />
+            <span className="font-bold text-gray-900">{openGroup?.name ?? "Folder not found"}</span>
+            {openGroup?.emp?.employer_code && (
+              <span className="text-xs text-gray-500">ID {openGroup.emp.employer_code}</span>
+            )}
+            {openGroup && (
+              <span className="text-xs text-gray-400">
+                · {openContracts.length} contract{openContracts.length === 1 ? "" : "s"}
+              </span>
+            )}
+          </div>
+
+          {!openGroup && (
+            <p className="text-sm text-gray-500">
+              This employer has no contracts any more. Go back to all employers to pick another folder.
+            </p>
+          )}
+
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        {pageSlice(sorted, pageNow).map(c => {
+        {pageSlice(openContracts, pageNow).map(c => {
           const emp  = c.employer_id ? employers.get(c.employer_id) : null;
           const tint = employerTint(emp?.name ?? "—");
           return (
@@ -273,9 +471,11 @@ export default function ContractsDashboard() {
       <Pagination
         page={pageNow}
         pageCount={pageCount}
-        total={sorted.length}
+        total={openContracts.length}
         onChange={p => { setPage(p); rootRef.current?.scrollIntoView({ block: "start" }); }}
       />
+        </>
+      )}
 
       {editing && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-start justify-center p-4 overflow-y-auto"
