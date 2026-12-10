@@ -18,7 +18,7 @@ import {
   ID988A_PARAGRAPHS, ID988A_SECTIONS,
 } from "./id988a";
 import {
-  ID988B_DEFAULT_POSITIONS, ID988B_PAGE_H, ID988B_PAGE_W,
+  ID988B_COMBS, ID988B_DEFAULT_POSITIONS, ID988B_PAGE_H, ID988B_PAGE_W,
   ID988B_PARAGRAPHS, ID988B_SECTIONS,
 } from "./id988b";
 import { cellsFromBaseBoxes, isCombCellOf, type CombSpec } from "./pdfCombs";
@@ -349,6 +349,7 @@ FORMS.push({
   paragraphs: ID988B_PARAGRAPHS,
   retired: {},
   defaultPositions: ID988B_DEFAULT_POSITIONS,
+  combs: ID988B_COMBS,
   note: "Booklet imposition: sheet 1 is form pages 4 | 1, sheet 2 is pages 2 | 3. Page 4 is printed matter with nothing to fill in.",
 });
 

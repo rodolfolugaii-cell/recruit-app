@@ -59,6 +59,17 @@ export function isCombCellOf(fieldId: string, bases: Set<string>): boolean {
   return !!cell && bases.has(cell.base);
 }
 
+/** A comb's cells as fields for a form's section list, one per printed box. */
+export function combCellFields(spec: CombSpec) {
+  return Array.from({ length: spec.count }, (_, i) => ({
+    id: combCellId(spec.base, i + 1),
+    label: `${spec.label} — box ${i + 1}`,
+    type: "text" as const,
+    defaultW: spec.w,
+    defaultH: spec.h,
+  }));
+}
+
 /** The cell ids a comb currently has, in order. */
 export function combCellIds(spec: CombSpec, count = spec.count): string[] {
   return Array.from({ length: Math.max(0, count) }, (_, i) => combCellId(spec.base, i + 1));

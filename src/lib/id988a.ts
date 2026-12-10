@@ -31,7 +31,7 @@ import type { Contract } from "./contracts";
 import type { Employer } from "./employers";
 import type { FieldDef, FormSection } from "./pdfForms";
 import { formDate } from "./formDates";
-import { combCellId, combCellPosition, type CombSpec } from "./pdfCombs";
+import { combCellFields, combCellId, combCellPosition, type CombSpec } from "./pdfCombs";
 import { composeFullName, namePartsOf, tidyNamePart } from "./nameParts";
 
 /** Measured from the supplied scan, not assumed. */
@@ -86,13 +86,7 @@ export const ID988A_COMBS: CombSpec[] = [
 const combFields = (base: string): FieldDef[] => {
   const spec = ID988A_COMBS.find(c => c.base === base);
   if (!spec) throw new Error(`No comb declared for ${base}`);
-  return Array.from({ length: spec.count }, (_, i) => ({
-    id: combCellId(spec.base, i + 1),
-    label: `${spec.label} — box ${i + 1}`,
-    type: "text" as const,
-    defaultW: spec.w,
-    defaultH: spec.h,
-  }));
+  return combCellFields(spec);
 };
 
 /** A dd / mm / yyyy trio of single boxes — date of issue, date of expiry and

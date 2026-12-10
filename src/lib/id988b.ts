@@ -37,6 +37,7 @@ import type { Contract } from "./contracts";
 import type { Employer } from "./employers";
 import type { FieldDef, FormSection } from "./pdfForms";
 import { splitName, type Id988aApplicant } from "./id988a";
+import { combCellFields, combCellId, combCellPosition, type CombSpec } from "./pdfCombs";
 
 /** Measured from the supplied scan. */
 export const ID988B_PAGE_W = 1222;
@@ -55,19 +56,59 @@ const dateCells = (prefix: string, label: string): FieldDef[] => [
   { id: `${prefix}_yyyy`, label: `${label} — yyyy`, type: "text", defaultW: 44 },
 ];
 
+/** Where the two page-2 tables' rows sit; measured off the first row. */
+const memberRowY = (n: number) => parseFloat((406 + (n - 1) * 26.5).toFixed(1));
+const helperRowY = (n: number) => parseFloat((605 + (n - 1) * 27).toFixed(1));
+
+/**
+ * Every HKID number on this form is printed as a row of little squares, one
+ * per character, as on ID 988A — the employer's, the helper being replaced,
+ * and one per row of both page-2 tables. Eight boxes each (the longest HKID
+ * is two letters and six digits), filled from the first; a check digit, where
+ * the form asks for one, keeps its own box.
+ *
+ * Each was once a single box. One already placed is split into its eight
+ * cells until they are placed (cellsFromBaseBoxes), so the figures here are
+ * only the start when nothing was placed at all: the old box's position, its
+ * width shared eight ways. If the printed count differs, add or remove boxes
+ * in PDF Mapper — the number fills whatever is placed.
+ */
+const hkidComb = (
+  base: string, label: string, page: number, x: number, y: number, oldW: number,
+): CombSpec => {
+  const cell = parseFloat((oldW / 8).toFixed(1));
+  return { base, label, page, x, y, w: cell, h: 14, pitch: cell, count: 8 };
+};
+
+export const ID988B_COMBS: CombSpec[] = [
+  hkidComb("id988b_hkid",          "Employer — HKID no.",          1, 800, 266, 88),
+  hkidComb("id988b_replaced_hkid", "Helper being replaced — HKID", 1, 990, 645, 128),
+  ...[1, 2, 3, 4, 5].map(n =>
+    hkidComb(`id988b_member${n}_hkid`, `Household member ${n} — HKID`, 2, 445, memberRowY(n), 116)),
+  ...[1, 2, 3].map(n =>
+    hkidComb(`id988b_helper${n}_hkid`, `Current helper ${n} — HKID`, 2, 250, helperRowY(n), 92)),
+];
+
+/** Every cell of the named HKID comb, as fields the mapper can place. */
+const hkidFields = (base: string): FieldDef[] => {
+  const spec = ID988B_COMBS.find(c => c.base === base);
+  if (!spec) throw new Error(`No comb declared for ${base}`);
+  return combCellFields(spec);
+};
+
 /** One row of the household-members table on form page 2. */
 const memberRow = (n: number): FieldDef[] => [
   { id: `id988b_member${n}_name`,  label: `Household member ${n} — Name`,         type: "text", defaultW: 80  },
   { id: `id988b_member${n}_yob`,   label: `Household member ${n} — Year of birth`, type: "text", defaultW: 80  },
   { id: `id988b_member${n}_rel`,   label: `Household member ${n} — Relationship`,  type: "text", defaultW: 128 },
-  { id: `id988b_member${n}_hkid`,  label: `Household member ${n} — HKID`,          type: "text", defaultW: 116 },
+  ...hkidFields(`id988b_member${n}_hkid`),
   { id: `id988b_member${n}_check`, label: `Household member ${n} — HKID check`,    type: "text", defaultW: 16  },
 ];
 
 /** One row of the "helpers currently employed" table on form page 2. */
 const currentHelperRow = (n: number): FieldDef[] => [
   { id: `id988b_helper${n}_name`,     label: `Current helper ${n} — Name`,     type: "text", defaultW: 160 },
-  { id: `id988b_helper${n}_hkid`,     label: `Current helper ${n} — HKID`,     type: "text", defaultW: 92  },
+  ...hkidFields(`id988b_helper${n}_hkid`),
   { id: `id988b_helper${n}_until`,    label: `Current helper ${n} — Until`,    type: "text", defaultW: 122 },
   { id: `id988b_helper${n}_employer`, label: `Current helper ${n} — Employer`, type: "text", defaultW: 84  },
 ];
@@ -82,7 +123,7 @@ export const ID988B_SECTIONS: FormSection[] = [
       { id: "id988b_sex_male",     label: "Employer — Sex Male",            type: "checkbox" },
       { id: "id988b_sex_female",   label: "Employer — Sex Female",          type: "checkbox" },
       ...dateCells("id988b_dob", "Employer — Date of birth"),
-      { id: "id988b_hkid",        label: "Employer — HKID no.",       type: "text", defaultW: 88 },
+      ...hkidFields("id988b_hkid"),
       { id: "id988b_hkid_check",  label: "Employer — HKID check",     type: "text", defaultW: 18 },
       { id: "id988b_nationality", label: "Employer — Nationality",    type: "text", defaultW: 68 },
       { id: "id988b_occupation",  label: "Employer — Occupation",     type: "text", defaultW: 88 },
@@ -112,7 +153,7 @@ export const ID988B_SECTIONS: FormSection[] = [
       { id: "id988b_emp_additional",  label: "Additional",                    type: "checkbox" },
 
       { id: "id988b_replaced_name",  label: "Helper being replaced — Name",  type: "text", defaultW: 205 },
-      { id: "id988b_replaced_hkid",  label: "Helper being replaced — HKID",  type: "text", defaultW: 128 },
+      ...hkidFields("id988b_replaced_hkid"),
       { id: "id988b_replaced_check", label: "Helper being replaced — check", type: "text", defaultW: 18  },
       ...dateCells("id988b_termination", "Date of termination"),
 
@@ -161,7 +202,7 @@ export const ID988B_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
   id988b_dob_dd:       { page: 1, x: 878, y: 236 },
   id988b_dob_mm:       { page: 1, x: 915, y: 236 },
   id988b_dob_yyyy:     { page: 1, x: 952, y: 236 },
-  id988b_hkid:         { page: 1, x: 800, y: 266 },
+  // HKID number cells come from ID988B_COMBS, below
   id988b_hkid_check:   { page: 1, x: 900, y: 266 },
   id988b_nationality:  { page: 1, x: 985, y: 266 },
   id988b_occupation:   { page: 1, x: 1105, y: 266 },
@@ -191,7 +232,6 @@ export const ID988B_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
   id988b_emp_additional:  { page: 1, x: 679, y: 694 },
 
   id988b_replaced_name:  { page: 1, x: 990, y: 620 },
-  id988b_replaced_hkid:  { page: 1, x: 990, y: 645 },
   id988b_replaced_check: { page: 1, x: 1135, y: 645 },
   id988b_termination_dd:   { page: 1, x: 995, y: 668 },
   id988b_termination_mm:   { page: 1, x: 1038, y: 668 },
@@ -220,27 +260,31 @@ export const ID988B_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
   id988b_p3_date: { page: 2, x: 690, y: 752 },
 };
 
-// The two tables step down evenly; measured header and first-row positions
+// The two tables step down evenly; measured header and first-row positions.
+// Their HKID columns are combs, placed with the others below.
 const MEMBER_COLS: Record<string, number> = {
-  name: 140, yob: 225, rel: 310, hkid: 445, check: 570,
+  name: 140, yob: 225, rel: 310, check: 570,
 };
 for (let n = 1; n <= 5; n++) {
-  const y = 406 + (n - 1) * 26.5;
   Object.entries(MEMBER_COLS).forEach(([col, x]) => {
-    ID988B_DEFAULT_POSITIONS[`id988b_member${n}_${col}`] =
-      { page: 2, x, y: parseFloat(y.toFixed(1)) };
+    ID988B_DEFAULT_POSITIONS[`id988b_member${n}_${col}`] = { page: 2, x, y: memberRowY(n) };
   });
 }
 const HELPER_COLS: Record<string, number> = {
-  name: 75, hkid: 250, until: 350, employer: 520,
+  name: 75, until: 350, employer: 520,
 };
 for (let n = 1; n <= 3; n++) {
-  const y = 605 + (n - 1) * 27;
   Object.entries(HELPER_COLS).forEach(([col, x]) => {
-    ID988B_DEFAULT_POSITIONS[`id988b_helper${n}_${col}`] =
-      { page: 2, x, y: parseFloat(y.toFixed(1)) };
+    ID988B_DEFAULT_POSITIONS[`id988b_helper${n}_${col}`] = { page: 2, x, y: helperRowY(n) };
   });
 }
+
+// Each HKID cell starts on its own square, stepping across by the comb's pitch
+ID988B_COMBS.forEach(spec => {
+  for (let n = 1; n <= spec.count; n++) {
+    ID988B_DEFAULT_POSITIONS[combCellId(spec.base, n)] = combCellPosition(spec, n);
+  }
+});
 
 /**
  * Build the field-value map.

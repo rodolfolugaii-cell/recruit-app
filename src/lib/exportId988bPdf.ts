@@ -30,7 +30,8 @@ import {
 } from "./pdfDraw";
 import { cropForForm, fetchAllMappings, fetchTemplateImage } from "./pdfTemplates";
 import { getForm, mappingsForFormDef, templateImageName } from "./pdfForms";
-import { buildId988bValues } from "./id988b";
+import { ID988B_COMBS, buildId988bValues } from "./id988b";
+import { spreadCombs } from "./pdfCombs";
 import type { Id988aApplicant } from "./id988a";
 import type { Contract } from "./contracts";
 import type { Employer } from "./employers";
@@ -104,6 +105,10 @@ export async function exportId988bPdf(
     for (const id of ids) values[id] = overrides[id] ?? "";
   }
   for (const [id, text] of Object.entries(overrides)) values[id] = text;
+
+  // Last, so an HKID typed on the sheet is spread a character per box rather
+  // than being taken for a single letter — as ID 988A does with its combs
+  spreadCombs(values, mappings, ID988B_COMBS);
 
   stampFields({
     pages, mappings, values, font,
