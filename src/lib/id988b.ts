@@ -49,11 +49,20 @@ export const ID988B_PARAGRAPHS: string[][] = [
   ["id988b_correspondence_1", "id988b_correspondence_2", "id988b_correspondence_3"],
 ];
 
-/** A dd / mm / yyyy trio. */
-const dateCells = (prefix: string, label: string): FieldDef[] => [
-  { id: `${prefix}_dd`,   label: `${label} — dd`,   type: "text", defaultW: 30 },
-  { id: `${prefix}_mm`,   label: `${label} — mm`,   type: "text", defaultW: 30 },
-  { id: `${prefix}_yyyy`, label: `${label} — yyyy`, type: "text", defaultW: 44 },
+/**
+ * A dd / mm / yyyy date boxed a digit at a time, as on ID 988A: 2 + 2 + 4
+ * cells, each part a comb of its own so a day typed on the sheet can never run
+ * into the month. The part ids are the ones the single-box trio used, so
+ * values typed before carry over, and a box already placed for a part is split
+ * into its cells until those are placed. The cell sizes share the old boxes'
+ * widths (30, 30 and 44pt) between their digits.
+ */
+const dateCombs = (
+  prefix: string, label: string, page: number, y: number, ddX: number, mmX: number, yyyyX: number,
+): CombSpec[] => [
+  { base: `${prefix}_dd`,   label: `${label} — dd`,   page, x: ddX,   y, w: 15, h: 14, pitch: 15, count: 2 },
+  { base: `${prefix}_mm`,   label: `${label} — mm`,   page, x: mmX,   y, w: 15, h: 14, pitch: 15, count: 2 },
+  { base: `${prefix}_yyyy`, label: `${label} — yyyy`, page, x: yyyyX, y, w: 11, h: 14, pitch: 11, count: 4 },
 ];
 
 /** Where the two page-2 tables' rows sit; measured off the first row. */
@@ -90,6 +99,8 @@ const contactComb = (base: string, label: string, x: number, y: number, count: n
   ({ base, label, page: 1, x, y, w: 12, h: 14, pitch: 13, count });
 
 export const ID988B_COMBS: CombSpec[] = [
+  ...dateCombs("id988b_dob",         "Employer — Date of birth", 1, 236, 878, 915, 952),
+  ...dateCombs("id988b_termination", "Date of termination",      1, 668, 995, 1038, 1085),
   contactComb("id988b_contact_tel", "Contact telephone no.",  750, 425, 12),
   contactComb("id988b_contact_ext", "Ext.",                   950, 425, 4),
   contactComb("id988b_fax",         "Fax no.",               1010, 425, 8),
@@ -109,6 +120,13 @@ const combFields = (base: string): FieldDef[] => {
   if (!spec) throw new Error(`No comb declared for ${base}`);
   return combCellFields(spec);
 };
+
+/** The dd, mm and yyyy cells of a date declared with dateCombs. */
+const dateCombFields = (prefix: string): FieldDef[] => [
+  ...combFields(`${prefix}_dd`),
+  ...combFields(`${prefix}_mm`),
+  ...combFields(`${prefix}_yyyy`),
+];
 
 /** One row of the household-members table on form page 2. */
 const memberRow = (n: number): FieldDef[] => [
@@ -136,7 +154,7 @@ export const ID988B_SECTIONS: FormSection[] = [
       { id: "id988b_given_names",  label: "Employer — Given names",         type: "text", defaultW: 460 },
       { id: "id988b_sex_male",     label: "Employer — Sex Male",            type: "checkbox" },
       { id: "id988b_sex_female",   label: "Employer — Sex Female",          type: "checkbox" },
-      ...dateCells("id988b_dob", "Employer — Date of birth"),
+      ...dateCombFields("id988b_dob"),
       ...combFields("id988b_hkid"),
       { id: "id988b_hkid_check",  label: "Employer — HKID check",     type: "text", defaultW: 18 },
       { id: "id988b_nationality", label: "Employer — Nationality",    type: "text", defaultW: 68 },
@@ -170,7 +188,7 @@ export const ID988B_SECTIONS: FormSection[] = [
       { id: "id988b_replaced_name",  label: "Helper being replaced — Name",  type: "text", defaultW: 205 },
       ...combFields("id988b_replaced_hkid"),
       { id: "id988b_replaced_check", label: "Helper being replaced — check", type: "text", defaultW: 18  },
-      ...dateCells("id988b_termination", "Date of termination"),
+      ...dateCombFields("id988b_termination"),
 
       { id: "id988b_p1_date", label: "P1 Date",      type: "date",      defaultW: 130 },
     ],
@@ -214,9 +232,7 @@ export const ID988B_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
   id988b_given_names:  { page: 1, x: 730, y: 213 },
   id988b_sex_male:     { page: 1, x: 709, y: 242 },
   id988b_sex_female:   { page: 1, x: 760, y: 242 },
-  id988b_dob_dd:       { page: 1, x: 878, y: 236 },
-  id988b_dob_mm:       { page: 1, x: 915, y: 236 },
-  id988b_dob_yyyy:     { page: 1, x: 952, y: 236 },
+  // Date of birth cells come from ID988B_COMBS
   // HKID number cells come from ID988B_COMBS, below
   id988b_hkid_check:   { page: 1, x: 900, y: 266 },
   id988b_nationality:  { page: 1, x: 985, y: 266 },
@@ -244,9 +260,7 @@ export const ID988B_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
 
   id988b_replaced_name:  { page: 1, x: 990, y: 620 },
   id988b_replaced_check: { page: 1, x: 1135, y: 645 },
-  id988b_termination_dd:   { page: 1, x: 995, y: 668 },
-  id988b_termination_mm:   { page: 1, x: 1038, y: 668 },
-  id988b_termination_yyyy: { page: 1, x: 1085, y: 668 },
+  // Date of termination cells come from ID988B_COMBS
 
   id988b_p1_date: { page: 1, x: 845, y: 762 },
 
