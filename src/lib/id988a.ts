@@ -53,6 +53,19 @@ const contactComb = (base: string, label: string, x: number, y: number, count: n
   ({ base, label, page: 1, x, y, w: 12, h: 14, pitch: 13, count });
 
 /**
+ * A dd / mm / yyyy date boxed a digit at a time: 2 + 2 + 4 cells, each part a
+ * comb of its own so a day typed on the sheet can never run into the month.
+ * The part ids are the ones the single-box trio used, so values carry over.
+ */
+const dateCombs = (
+  prefix: string, label: string, y: number, ddX: number, mmX: number, yyyyX: number,
+): CombSpec[] => [
+  { base: `${prefix}_dd`,   label: `${label} — dd`,   page: 1, x: ddX,   y, w: 14,   h: 14, pitch: 14,   count: 2 },
+  { base: `${prefix}_mm`,   label: `${label} — mm`,   page: 1, x: mmX,   y, w: 14,   h: 14, pitch: 14,   count: 2 },
+  { base: `${prefix}_yyyy`, label: `${label} — yyyy`, page: 1, x: yyyyX, y, w: 10.5, h: 14, pitch: 10.5, count: 4 },
+];
+
+/**
  * Fields printed as a row of little squares, one per character, so they are
  * mapped that way.
  *
@@ -74,18 +87,21 @@ const contactComb = (base: string, label: string, x: number, y: number, count: n
  *                  Hong Kong number 8), Ext. 4, Fax 8, E-mail 30 — each once a
  *                  single box and split the same way. The counts are a
  *                  starting point, not measured; adjust them in PDF Mapper.
+ *   travel doc     Travel document no. 12 boxes, and its dates of issue and
+ *                  expiry 2 + 2 + 4 like the date of birth (dateCombs). All
+ *                  typed on the sheet; split from their old single boxes too.
  */
 export const ID988A_COMBS: CombSpec[] = [
   { base: "id988a_surname",     label: "Surname in English",
     page: 1, x: 143, y: 440, w: 22, h: 16, pitch: 23.9, count: 19 },
   { base: "id988a_given_names", label: "Given names in English",
     page: 1, x: 143, y: 471, w: 22, h: 16, pitch: 23.9, count: 19 },
-  { base: "id988a_dob_dd",      label: "Date of birth — dd",
-    page: 1, x: 340, y: 558, w: 14, h: 14, pitch: 14,   count: 2 },
-  { base: "id988a_dob_mm",      label: "Date of birth — mm",
-    page: 1, x: 385, y: 558, w: 14, h: 14, pitch: 14,   count: 2 },
-  { base: "id988a_dob_yyyy",    label: "Date of birth — yyyy",
-    page: 1, x: 425, y: 558, w: 10.5, h: 14, pitch: 10.5, count: 4 },
+  ...dateCombs("id988a_dob",    "Date of birth",  558, 340, 385, 425),
+  ...dateCombs("id988a_issue",  "Date of issue",  693, 280, 318, 356),
+  ...dateCombs("id988a_expiry", "Date of expiry", 693, 470, 508, 546),
+  // The old single box was 240pt wide, so 12 cells of 20pt fill the same span
+  { base: "id988a_travel_doc_no", label: "Travel document no.",
+    page: 1, x: 360, y: 664, w: 19, h: 14, pitch: 20, count: 12 },
   { base: "id988a_hkid_number", label: "HKID number",
     page: 1, x: 242, y: 622, w: 13, h: 14, pitch: 13.1, count: 8 },
   contactComb("id988a_contact_tel", "Contact telephone no.",  718, 262, 12),
@@ -101,9 +117,16 @@ const combFields = (base: string): FieldDef[] => {
   return combCellFields(spec);
 };
 
-/** A dd / mm / yyyy trio of single boxes — date of issue, date of expiry and
- *  "permitted to remain until". Date of birth is boxed a digit at a time
- *  instead; see ID988A_COMBS. */
+/** The dd, mm and yyyy cells of a date declared with dateCombs. */
+const dateCombFields = (prefix: string): FieldDef[] => [
+  ...combFields(`${prefix}_dd`),
+  ...combFields(`${prefix}_mm`),
+  ...combFields(`${prefix}_yyyy`),
+];
+
+/** A dd / mm / yyyy trio of single boxes — now only "permitted to remain
+ *  until". The date of birth, issue and expiry are boxed a digit at a time
+ *  instead; see dateCombs and ID988A_COMBS. */
 const dateCells = (prefix: string, label: string): FieldDef[] => [
   { id: `${prefix}_dd`,   label: `${label} — dd`,   type: "text", defaultW: 28 },
   { id: `${prefix}_mm`,   label: `${label} — mm`,   type: "text", defaultW: 28 },
@@ -138,9 +161,7 @@ export const ID988A_SECTIONS: FormSection[] = [
       { id: "id988a_sex_male",   label: "Sex — Male",   type: "checkbox" },
       { id: "id988a_sex_female", label: "Sex — Female", type: "checkbox" },
       // One box per digit: dd, mm, yyyy
-      ...combFields("id988a_dob_dd"),
-      ...combFields("id988a_dob_mm"),
-      ...combFields("id988a_dob_yyyy"),
+      ...dateCombFields("id988a_dob"),
       { id: "id988a_place_of_birth", label: "Place of birth", type: "text", defaultW: 58 },
 
       { id: "id988a_marital_single",    label: "Marital — Bachelor/Spinster", type: "checkbox" },
@@ -158,10 +179,12 @@ export const ID988A_SECTIONS: FormSection[] = [
       { id: "id988a_occupation",  label: "Occupation",         type: "text", defaultW: 42  },
 
       { id: "id988a_travel_doc_type", label: "Travel document type", type: "text", defaultW: 60  },
-      { id: "id988a_travel_doc_no",   label: "Travel document no.",  type: "text", defaultW: 240 },
+      // One box per character, like the names
+      ...combFields("id988a_travel_doc_no"),
       { id: "id988a_place_of_issue",  label: "Place of issue",       type: "text", defaultW: 42  },
-      ...dateCells("id988a_issue",  "Date of issue"),
-      ...dateCells("id988a_expiry", "Date of expiry"),
+      // A digit per box, like the date of birth
+      ...dateCombFields("id988a_issue"),
+      ...dateCombFields("id988a_expiry"),
 
       { id: "id988a_p1_date", label: "P1 Date",      type: "date",      defaultW: 120 },
       { id: "id988a_p1_sig",  label: "P1 Signature", type: "signature", defaultW: 160, defaultH: 26 },
@@ -279,14 +302,9 @@ export const ID988A_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
   id988a_occupation:  { page: 1, x: 560, y: 636 },
 
   id988a_travel_doc_type: { page: 1, x: 200, y: 668 },
-  id988a_travel_doc_no:   { page: 1, x: 360, y: 664 },
   id988a_place_of_issue:  { page: 1, x: 150, y: 696 },
-  id988a_issue_dd:        { page: 1, x: 280, y: 693 },
-  id988a_issue_mm:        { page: 1, x: 318, y: 693 },
-  id988a_issue_yyyy:      { page: 1, x: 356, y: 693 },
-  id988a_expiry_dd:       { page: 1, x: 470, y: 693 },
-  id988a_expiry_mm:       { page: 1, x: 508, y: 693 },
-  id988a_expiry_yyyy:     { page: 1, x: 546, y: 693 },
+  // Travel document no., date of issue and date of expiry cells come from
+  // their combs, below
 
   id988a_p1_date: { page: 1, x: 200, y: 762 },
   id988a_p1_sig:  { page: 1, x: 430, y: 745 },

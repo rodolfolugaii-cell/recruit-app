@@ -71,12 +71,11 @@ function formFacts(formId: string) {
       form.paragraphs.flatMap(ids => ids.map(id => [id, ids])),
     ) as Record<string, string[]>,
     /**
-     * Rows printed as one box per letter (lib/pdfCombs) — on ID 988A, the
-     * surname, given names, date of birth (dd, mm and yyyy each a row of
-     * their own), HKID number, telephone, ext., fax and e-mail; on ID 988B,
-     * every HKID number and the contact block. Clicking any
-     * box of one edits the whole word,
-     * and the word is shown spread a letter per box, exactly as it will print.
+     * Rows printed as one box per letter (lib/pdfCombs) — the names, dates,
+     * HKID numbers, contact details and travel document on ID 988A and 988B;
+     * each form's own list is its `combs`. Clicking any box of one edits the
+     * whole word, and the word is shown spread a letter per box, exactly as
+     * it will print.
      */
     COMB_BASES: new Set((form.combs ?? []).map(c => c.base)),
   };
