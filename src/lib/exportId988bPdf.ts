@@ -18,18 +18,19 @@
  * exactly as they are for ID 407 — every form shares one contract because the
  * field ids are namespaced apart.
  *
- * This is the EMPLOYER's form, so the signature drawn on every page is theirs
- * rather than the helper's.
+ * This is the EMPLOYER's form, and the employer signs it by hand: the overlay
+ * is printed onto the copy they signed and posted back, so no signature is
+ * drawn here at all.
  */
 
 import { PDFDocument, StandardFonts, type PDFPage } from "pdf-lib";
 import {
-  downloadPdf, drawImageField, flowParagraphs, safeFilename, stampFields,
+  downloadPdf, flowParagraphs, safeFilename, stampFields,
   type FieldValues,
 } from "./pdfDraw";
 import { cropForForm, fetchAllMappings, fetchTemplateImage } from "./pdfTemplates";
 import { getForm, mappingsForFormDef, templateImageName } from "./pdfForms";
-import { ID988B_IMAGE_FIELDS, buildId988bValues } from "./id988b";
+import { buildId988bValues } from "./id988b";
 import type { Id988aApplicant } from "./id988a";
 import type { Contract } from "./contracts";
 import type { Employer } from "./employers";
@@ -103,18 +104,6 @@ export async function exportId988bPdf(
     for (const id of ids) values[id] = overrides[id] ?? "";
   }
   for (const [id, text] of Object.entries(overrides)) values[id] = text;
-
-  // The employer signs every page; scaled to fit, because the pad crops to the
-  // ink and the proportions are part of the handwriting.
-  await Promise.all(
-    ID988B_IMAGE_FIELDS.flatMap(({ id, mode, source }) => {
-      const url = source(contract);
-      const m   = mappings.find(x => x.field_id === id);
-      const page = m ? pages[m.page - 1] : undefined;
-      if (!url || !m || !page) return [];
-      return [drawImageField(pdfDoc, page, m, url, crop.h, mode)];
-    })
-  );
 
   stampFields({
     pages, mappings, values, font,

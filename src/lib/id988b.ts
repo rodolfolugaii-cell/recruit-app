@@ -14,8 +14,12 @@
  * ── Whose form this is ──────────────────────────────────────────────────────
  * ID 988A is completed by the helper; this one is completed by the EMPLOYER.
  * That inverts where the values come from: the employer record fills most of
- * it, and the helper contributes little more than her name. It is also why the
- * signature here is the employer's on every page.
+ * it, and the helper contributes little more than her name.
+ *
+ * The employer signs and dates every page by hand: the agency posts them the
+ * printed form, they sign it and post it back, and the overlay is printed onto
+ * that same sheet. So there are no signature boxes here, and the date lines
+ * print blank unless a recruiter types a date on the sheet.
  *
  * ── Where these coordinates came from ───────────────────────────────────────
  * The same measuring as ID 988A: the embedded JPEG was decoded, every tick box
@@ -32,7 +36,6 @@ import type { FieldValues } from "./pdfDraw";
 import type { Contract } from "./contracts";
 import type { Employer } from "./employers";
 import type { FieldDef, FormSection } from "./pdfForms";
-import { formDate } from "./formDates";
 import { splitName, type Id988aApplicant } from "./id988a";
 
 /** Measured from the supplied scan. */
@@ -114,7 +117,6 @@ export const ID988B_SECTIONS: FormSection[] = [
       ...dateCells("id988b_termination", "Date of termination"),
 
       { id: "id988b_p1_date", label: "P1 Date",      type: "date",      defaultW: 130 },
-      { id: "id988b_p1_sig",  label: "P1 Signature", type: "signature", defaultW: 170, defaultH: 26 },
     ],
   },
   {
@@ -135,7 +137,6 @@ export const ID988B_SECTIONS: FormSection[] = [
       ...currentHelperRow(1), ...currentHelperRow(2), ...currentHelperRow(3),
 
       { id: "id988b_p2_date", label: "P2 Date",      type: "date",      defaultW: 80  },
-      { id: "id988b_p2_sig",  label: "P2 Signature", type: "signature", defaultW: 120, defaultH: 24 },
     ],
   },
   {
@@ -145,7 +146,6 @@ export const ID988B_SECTIONS: FormSection[] = [
       { id: "id988b_contract_no_zh",  label: "D.H. Contract No. (Chinese line)", type: "text", defaultW: 135 },
       { id: "id988b_contract_no_en",  label: "D.H. Contract No. (English line)", type: "text", defaultW: 95  },
       { id: "id988b_p3_date", label: "P3 Date",      type: "date",      defaultW: 100 },
-      { id: "id988b_p3_sig",  label: "P3 Signature", type: "signature", defaultW: 150, defaultH: 24 },
     ],
   },
 ];
@@ -198,7 +198,6 @@ export const ID988B_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
   id988b_termination_yyyy: { page: 1, x: 1085, y: 668 },
 
   id988b_p1_date: { page: 1, x: 845, y: 762 },
-  id988b_p1_sig:  { page: 1, x: 1000, y: 745 },
 
   // ── form page 2 (sheet 2, left half) ──
   id988b_leave_before: { page: 2, x: 85, y: 100 },
@@ -213,14 +212,12 @@ export const ID988B_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
   id988b_servant_room_no:  { page: 2, x: 405, y: 320 },
 
   id988b_p2_date: { page: 2, x: 310, y: 782 },
-  id988b_p2_sig:  { page: 2, x: 480, y: 765 },
 
   // ── form page 3 (sheet 2, right half) ──
   id988b_place_of_origin: { page: 2, x: 810, y: 206 },
   id988b_contract_no_zh:  { page: 2, x: 950, y: 302 },
   id988b_contract_no_en:  { page: 2, x: 905, y: 344 },
   id988b_p3_date: { page: 2, x: 690, y: 752 },
-  id988b_p3_sig:  { page: 2, x: 880, y: 736 },
 };
 
 // The two tables step down evenly; measured header and first-row positions
@@ -245,17 +242,6 @@ for (let n = 1; n <= 3; n++) {
   });
 }
 
-/** The employer signs every page of their own form. */
-export const ID988B_IMAGE_FIELDS: {
-  id: string;
-  mode: "fill" | "contain";
-  source: (c: Contract | null) => string | null | undefined;
-}[] = [
-  { id: "id988b_p1_sig", mode: "contain", source: c => c?.employer_signature },
-  { id: "id988b_p2_sig", mode: "contain", source: c => c?.employer_signature },
-  { id: "id988b_p3_sig", mode: "contain", source: c => c?.employer_signature },
-];
-
 /**
  * Build the field-value map.
  *
@@ -273,7 +259,6 @@ export function buildId988bValues(
   const terms = contract?.terms ?? {};
   const name  = splitName(employer?.name);
   const residence = ed.residenceAddress || employer?.address || "";
-  const signed = formDate(contract?.employer_signed_at);
 
   // Clause 2 of the contract says which kind of employment this is
   const clause = terms.clause2;
@@ -306,10 +291,10 @@ export function buildId988bValues(
     id988b_contract_no_zh:  terms.contractNo ?? "",
     id988b_contract_no_en:  terms.contractNo ?? "",
 
-    // The employer signs each page on the same day
-    id988b_p1_date: signed,
-    id988b_p2_date: signed,
-    id988b_p3_date: signed,
+    // Dated by the employer, by hand, when they sign the printed form
+    id988b_p1_date: "",
+    id988b_p2_date: "",
+    id988b_p3_date: "",
   };
 }
 
@@ -328,7 +313,6 @@ export function id988bGaps(
   if (!applicant.full_name)         gaps.push("helper's name");
   if (!contract?.terms?.contractNo) gaps.push("D. H. Contract No.");
   if (!ed.servantRoom)              gaps.push("separate servant room");
-  if (!contract?.employer_signature) gaps.push("employer's signature");
   // Never captured anywhere in the app — always typed onto the sheet
   gaps.push("employer's HKID, date of birth, household income and members (typed on the sheet)");
   return gaps;

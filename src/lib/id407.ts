@@ -72,8 +72,10 @@ export const ID407_SECTIONS: FormSection[] = [
       { id: "id407_duty_others_2",      label: "Duty 6 — Others (line 2)",   type: "text", defaultW: 300 },
       { id: "id407_duty_others_3",      label: "Duty 6 — Others (line 3)",   type: "text", defaultW: 300 },
       { id: "id407_duty_others_4",      label: "Duty 6 — Others (line 4)",   type: "text", defaultW: 300 },
+      // The employer signs the printed form by hand, so there is no employer
+      // signature box. Name and date stay mappable but print blank unless typed
+      // on the sheet — they are the employer's to write beside the signature.
       { id: "id407_p4_employer_name",   label: "P4 Employer's name",         type: "text",      defaultW: 130 },
-      { id: "id407_p4_employer_sig",    label: "P4 Employer's signature",    type: "signature", defaultW: 130, defaultH: 34 },
       { id: "id407_p4_employer_date",   label: "P4 Employer's date",         type: "date",      defaultW: 70  },
       { id: "id407_p4_helper_name",     label: "P4 Helper's name",           type: "text",      defaultW: 130 },
       { id: "id407_p4_helper_sig",      label: "P4 Helper's signature",      type: "signature", defaultW: 130, defaultH: 34 },
@@ -105,7 +107,7 @@ export const ID407_SECTIONS: FormSection[] = [
   {
     title: "Execution (form page 2)", page: 2,
     fields: [
-      { id: "id407_sig_employer",          label: "Signed by the Employer",     type: "signature", defaultW: 150, defaultH: 34 },
+      // "Signed by the Employer" is signed by hand on the printed form
       { id: "id407_witness_employer_name", label: "Employer's witness — name",  type: "text",      defaultW: 140 },
       { id: "id407_witness_employer_sig",  label: "Employer's witness — sign",  type: "signature", defaultW: 150, defaultH: 34 },
       { id: "id407_sig_helper",            label: "Signed by the Helper",       type: "signature", defaultW: 150, defaultH: 34 },
@@ -162,11 +164,13 @@ export const ID407_SECTIONS: FormSection[] = [
   },
 ];
 
-/** Signature and photo fields, which are drawn from a URL rather than stamped as text. */
+/**
+ * Signature fields, which are drawn from a URL rather than stamped as text.
+ * None is the employer's: they sign the printed form by hand and post it back,
+ * and the overlay is printed onto that same sheet — see lib/contracts.
+ */
 export const ID407_IMAGE_FIELDS: { id: string; source: (c: Contract) => string | null }[] = [
-  { id: "id407_sig_employer",         source: c => c.employer_signature },
   { id: "id407_sig_helper",           source: c => c.helper_signature },
-  { id: "id407_p4_employer_sig",      source: c => c.employer_signature },
   { id: "id407_p4_helper_sig",        source: c => c.helper_signature },
   { id: "id407_witness_employer_sig", source: c => c.employer_witness_signature },
   { id: "id407_witness_helper_sig",   source: c => c.helper_witness_signature },
@@ -239,10 +243,12 @@ export function buildId407Values(
     id407_duty_others_1:     t.dutiesOthers ?? "",
 
     // ── Names beside the page 4 signatures ───────────────────────────────────
-    // The signed name is what the party actually typed on their signing link;
-    // it falls back to the record only if they have not signed yet.
-    id407_p4_employer_name: contract.employer_name ?? employer?.name ?? "",
-    id407_p4_employer_date: formDate(contract.employer_signed_at),
+    // The employer writes their own name, signature and date by hand on the
+    // printed form, and the overlay goes onto that same sheet — so nothing is
+    // printed there unless a recruiter types it on the sheet. The helper's is
+    // what she typed on her signing link, else the name on record.
+    id407_p4_employer_name: "",
+    id407_p4_employer_date: "",
     id407_p4_helper_name:   contract.helper_name ?? applicant.full_name ?? "",
     id407_p4_helper_date:   formDate(contract.helper_signed_at),
 
@@ -319,7 +325,7 @@ export function id407Gaps(
   if (!ed.adults)                    gaps.push("household numbers");
   if (!ed.servantRoom)               gaps.push("accommodation");
   if (FACILITY_FIELDS.some(f => !fac[f.key])) gaps.push("facilities");
-  if (!contract.employer_signed_at)  gaps.push("employer's signature");
+  // The employer's signature is on the paper copy, so it is never a gap here
   if (!contract.helper_signed_at)    gaps.push("helper's signature");
 
   return gaps;

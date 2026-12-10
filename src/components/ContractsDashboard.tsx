@@ -5,11 +5,11 @@
  *
  * Every ID 407 in flight, and where each one has got to. A contract is created
  * from For Review once a helper has an employer assigned; this page is where the
- * terms get set and the two signing links get sent out.
+ * terms get set and the helper's signing link gets sent out.
  *
- * The two links are shown separately and never mixed up: each unlocks only its
- * own party's signature panel, so handing the employer's link to the helper does
- * not let her sign as the employer.
+ * Only the helper signs online. The employer signs the printed forms by hand
+ * and posts them back, and Print Overlay fills in the rest on those sheets —
+ * so there is no employer link here (see lib/contracts).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -230,15 +230,16 @@ export default function ContractsDashboard() {
               </div>
 
               {/* Links */}
-              <div className="p-5 space-y-4">
-                <LinkRow
-                  title="Employer's signing link" token={c.employer_token}
-                  signed={!!c.employer_signed_at} signedBy={c.employer_name} signedAt={c.employer_signed_at}
-                />
+              <div className="p-5 space-y-3">
                 <LinkRow
                   title="Helper's signing link" token={c.helper_token}
                   signed={!!c.helper_signed_at} signedBy={c.helper_name} signedAt={c.helper_signed_at}
                 />
+                <p className="text-[11px] text-gray-500 leading-snug">
+                  <span className="font-semibold text-gray-600">Employer</span> signs the printed forms
+                  by hand. Once they come back, feed them through the printer with{" "}
+                  <span className="font-semibold">Print Overlay</span> to add the rest.
+                </p>
               </div>
 
               {/* Actions */}

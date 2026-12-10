@@ -2,14 +2,22 @@
  * contracts.ts — one ID 407 employment contract, and the links that get it signed.
  *
  * A contract joins a helper to an employer for one placement. The agency fills
- * the terms; each party then signs through their own link, with no login:
+ * the terms, then:
  *
- *   /contract/<employer_token>   the employer reviews and signs
- *   /contract/<helper_token>     the helper reviews and signs
+ *   the helper     signs online through her link, /contract/<helper_token>
+ *   the employer   signs on PAPER. The agency posts them the printed forms; they
+ *                  write their name and sign, and post them back. The agency
+ *                  then feeds those same sheets through the printer with Print
+ *                  Overlay, which adds every other detail from the employer's
+ *                  record. So the app never collects, shows or prints an
+ *                  employer e-signature, and nothing is printed where the
+ *                  employer writes by hand.
  *
- * Two tokens rather than one, so a link only ever unlocks the panel belonging to
- * the party it was sent to — forwarding the employer's link cannot let someone
- * sign as the helper.
+ * Every contract still carries an employer_token, and an employer link sent
+ * before signing went on paper now opens a page that says so (see
+ * ContractSignPage); 20261210000100 makes sign_contract refuse it as well.
+ * Two tokens rather than one, so the helper's link only ever unlocks her own
+ * panel.
  *
  * ── Why the RPCs ────────────────────────────────────────────────────────────
  * The signing page is public and this app reaches Supabase with the anon key
@@ -268,12 +276,8 @@ export async function uploadSignature(dataUrl: string, who: string): Promise<str
   return supabase.storage.from("applicant-photos").getPublicUrl(path).data.publicUrl;
 }
 
-/** Progress label for the dashboard list. */
+/** Progress label for the dashboard list. Only the helper signs online — the
+ *  employer's signature is on the paper copy, which the app cannot see. */
 export function signingProgress(c: Contract): string {
-  const e = !!c.employer_signed_at;
-  const h = !!c.helper_signed_at;
-  if (e && h) return "Both signed";
-  if (e) return "Employer signed";
-  if (h) return "Helper signed";
-  return "Awaiting both";
+  return c.helper_signed_at ? "Helper signed" : "Awaiting helper";
 }

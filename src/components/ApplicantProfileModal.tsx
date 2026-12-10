@@ -246,16 +246,18 @@ export default function ApplicantProfileModal({
         contractDate:  new Date().toISOString().slice(0, 10),
       });
       setContract(contract);
-      const link = signingLink(contract.employer_token);
+      // Only the helper signs online; the employer signs the printed forms
+      const link = signingLink(contract.helper_token);
       try { await navigator.clipboard.writeText(link); } catch { /* insecure context */ }
       alert(
         `Contract created.
 
-The employer's signing link has been copied to your clipboard:
+The helper's signing link has been copied to your clipboard:
 
 ${link}
 
-Both links, the terms and the witnesses are on the Contracts page.`
+The employer signs the printed forms by hand. Once they come back, print onto them with Print Overlay.
+The link, the terms and the witnesses are on the Contracts page.`
       );
     } catch (e) {
       alert("Could not create the contract: " + (e instanceof Error ? e.message : String(e)));
@@ -770,7 +772,7 @@ Both links, the terms and the witnesses are on the Contracts page.`
                 <button
                   onClick={handleCreateContract}
                   disabled={creatingContract}
-                  title="Create an ID 407 contract and get the signing links"
+                  title="Create an ID 407 contract and copy the helper's signing link"
                   className="bg-white text-slate-700 border border-slate-300 px-5 py-2.5 rounded-lg text-sm font-medium hover:bg-slate-50 transition-colors disabled:opacity-50"
                 >
                   {creatingContract ? "Creating…" : "📄 Create Contract"}

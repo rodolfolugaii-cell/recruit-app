@@ -9,8 +9,9 @@
  *                   else on the apply form belongs on this contract.
  *   the employer    the residence, the household, the accommodation and the
  *                   facilities — Schedule items 2 and 3.
- *   the contract    the placement terms, both parties' signatures and the
- *                   witnesses.
+ *   the contract    the placement terms, the helper's signature and the
+ *                   witnesses. The employer signs the printed form by hand,
+ *                   so nothing of theirs is drawn here — see lib/contracts.
  *
  * The export deliberately does not refuse an unsigned or half-filled contract.
  * A recruiter often needs the form on paper before it is complete — to check a

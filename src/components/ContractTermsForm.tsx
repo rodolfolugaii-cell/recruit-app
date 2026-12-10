@@ -145,13 +145,14 @@ export default function ContractTermsForm({
 
         {locked && (
           <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-100 text-xs text-amber-800">
-            Both parties have signed, so the terms are locked — the signed contract
+            The helper has signed, so the terms are locked — the signed contract
             has to stay the one that was agreed. Issue a new contract to change them.
             Witness names and signatures can still be added below.
           </div>
         )}
 
-        {/* Once both parties have signed, the terms are what they agreed to and
+        {/* Once the contract is signed — by the helper online; the employer
+            signs the printed copy — the terms are what was agreed and
             must stop being editable. A disabled fieldset locks every control
             inside it in one go; `contents` keeps the grid layout unchanged.
             Witnesses stay editable below — agency staff may attest afterwards. */}

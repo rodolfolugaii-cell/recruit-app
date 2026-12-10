@@ -3,8 +3,10 @@
 /**
  * ContractSignPage.tsx — the public page behind a signing link.
  *
- * No login, like /apply. The party opens their link, reads back the terms the
- * agency agreed, types their name and signs. Nothing on this page is editable:
+ * No login, like /apply. The helper opens her link, reads back the terms the
+ * agency agreed, types her name and signs. Employers sign the printed forms by
+ * hand instead, so an employer link only shows a notice saying so (see
+ * lib/contracts). Nothing on this page is editable:
  * the agency sets the terms, and a contract that changed between being sent and
  * being signed would not be the one that was agreed.
  *
@@ -123,6 +125,17 @@ export default function ContractSignPage({ token }: { token: string }) {
         icon="🔗"
         title="This link is not valid"
         body="It may have been mistyped or replaced. Ask Castillo Del Rey Consultancy to send you a new one."
+      />
+    );
+  }
+  // Employers sign the printed contract by hand now. A link sent to one before
+  // that change still lands here, and must not offer a signature pad.
+  if (view.party === "employer") {
+    return (
+      <Notice
+        icon="✍️"
+        title="Please sign the printed contract"
+        body="Employers now sign on paper. Castillo Del Rey Consultancy will send you the printed forms — write your name, sign them and send them back. There is nothing to sign online."
       />
     );
   }
