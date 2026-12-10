@@ -102,6 +102,11 @@ export const ID988A_COMBS: CombSpec[] = [
   // The old single box was 240pt wide, so 12 cells of 20pt fill the same span
   { base: "id988a_travel_doc_no", label: "Travel document no.",
     page: 1, x: 360, y: 664, w: 19, h: 14, pitch: 20, count: 12 },
+  // Total experience: two digits each for years and months (see experienceParts)
+  { base: "id988a_total_years",  label: "Total experience — years",
+    page: 1, x: 815, y: 686, w: 14, h: 14, pitch: 15, count: 2 },
+  { base: "id988a_total_months", label: "Total experience — months",
+    page: 1, x: 925, y: 686, w: 14, h: 14, pitch: 15, count: 2 },
   { base: "id988a_hkid_number", label: "HKID number",
     page: 1, x: 242, y: 622, w: 13, h: 14, pitch: 13.1, count: 8 },
   contactComb("id988a_contact_tel", "Contact telephone no.",  718, 262, 12),
@@ -215,8 +220,9 @@ export const ID988A_SECTIONS: FormSection[] = [
       ...experienceRow(1), ...experienceRow(2), ...experienceRow(3),
       ...experienceRow(4), ...experienceRow(5),
 
-      { id: "id988a_total_years",  label: "Total experience — years",  type: "text", defaultW: 30 },
-      { id: "id988a_total_months", label: "Total experience — months", type: "text", defaultW: 30 },
+      // A digit per box, two each
+      ...combFields("id988a_total_years"),
+      ...combFields("id988a_total_months"),
 
       { id: "id988a_p2_date", label: "P2 Date",      type: "date",      defaultW: 130 },
       { id: "id988a_p2_sig",  label: "P2 Signature", type: "signature", defaultW: 160, defaultH: 26 },
@@ -346,8 +352,7 @@ export const ID988A_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
   id988a_exp5_from:     { page: 1, x: 1025, y: 641 },
   id988a_exp5_to:       { page: 1, x: 1115, y: 641 },
 
-  id988a_total_years:  { page: 1, x: 815, y: 686 },
-  id988a_total_months: { page: 1, x: 925, y: 686 },
+  // Total experience cells come from their combs, below
   id988a_p2_date:      { page: 1, x: 845, y: 765 },
   id988a_p2_sig:       { page: 1, x: 1000, y: 748 },
 
@@ -474,6 +479,29 @@ export function helperNameOf(
   return splitName(applicant.full_name);
 }
 
+/**
+ * Total experience as the two-digit years and months the form boxes ask for.
+ *
+ * The apply form records years only, sometimes with a fraction. 3.5 is three
+ * years six months, so the fraction becomes months — "03" / "06" — instead of
+ * spilling a "." and a digit past the second years box. A whole number leaves
+ * months blank: the helper never said, and 00 would be a claim. Anything that
+ * is not a plain number is passed through as typed.
+ */
+function experienceParts(totalYears?: string | null): { years: string; months: string } {
+  const raw = (totalYears ?? "").trim();
+  if (!raw) return { years: "", months: "" };
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return { years: raw, months: "" };
+  let years  = Math.floor(n);
+  let months = Math.round((n - years) * 12);
+  if (months === 12) { years += 1; months = 0; }
+  return {
+    years:  String(years).padStart(2, "0"),
+    months: months ? String(months).padStart(2, "0") : "",
+  };
+}
+
 /** dd / mm / yyyy split out of a stored date, for the boxed date cells. */
 function dateParts(value?: string | null): { dd: string; mm: string; yyyy: string } {
   const printed = formDate(value);           // dd/mm/yyyy, or ""
@@ -506,6 +534,7 @@ export function buildId988aValues(
   const terms = contract?.terms ?? {};
   const name  = helperNameOf(applicant);
   const dob   = dateParts(applicant.date_of_birth);
+  const experience = experienceParts(fd.totalYearsHK);
   const marital = (fd.maritalStatus ?? "").toLowerCase();
 
   // Clause 2 of the contract says which kind of application this is: 2A is a
@@ -561,7 +590,8 @@ export function buildId988aValues(
     id988a_employer_name:      employer?.name ?? "",
     id988a_employer_address_1: employerAddress,
 
-    id988a_total_years: fd.totalYearsHK ?? "",
+    id988a_total_years:  experience.years,
+    id988a_total_months: experience.months,
 
     id988a_contract_no_zh: terms.contractNo ?? "",
     id988a_contract_no_en: terms.contractNo ?? "",
