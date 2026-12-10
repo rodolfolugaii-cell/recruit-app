@@ -178,13 +178,16 @@ function SizeStepper({
  * still lands a single, clamped change.
  */
 function SizeInput({
-  label, value, onCommit, tone = "slate",
+  label, value, onCommit, tone = "slate", min = 4, title,
 }: {
   label: string;
   /** "" when a selection disagrees, which shows as a "mixed" placeholder. */
   value: number | "";
   onCommit: (v: number) => void;
   tone?: "slate" | "blue";
+  /** Lowest value the input offers — a size's floor, or 0 for a position. */
+  min?: number;
+  title?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = draft ?? (value === "" ? "" : String(value));
@@ -197,10 +200,10 @@ function SizeInput({
   };
 
   return (
-    <label className="flex items-center gap-1">
+    <label className="flex items-center gap-1" title={title}>
       <span className={`text-[11px] ${tone === "blue" ? "text-blue-500" : "text-slate-400"}`}>{label}</span>
       <input
-        type="number" step={1} min={4}
+        type="number" step={1} min={min}
         value={shown}
         placeholder={value === "" ? "mixed" : undefined}
         onChange={e => setDraft(e.target.value)}
@@ -830,6 +833,25 @@ export default function PdfMapper() {
     const mapping = mappingsRef.current[fieldId];
     if (!mapping || !overlayRef.current) return;
 
+    // A box that is part of a multi-box selection carries the whole selection
+    // with it, as the arrow keys do; otherwise it moves on its own. Only boxes
+    // on this page can be seen moving, so only they come along.
+    const sel = selectionRef.current;
+    const group = sel.length > 1 && sel.includes(fieldId)
+      ? sel.filter(id => mappingsRef.current[id]?.page === mapping.page)
+      : [fieldId];
+    const starts: Record<string, { x: number; y: number }> = {};
+    group.forEach(id => {
+      const m = mappingsRef.current[id];
+      if (m) starts[id] = { x: m.x, y: m.y };
+    });
+    // How far the group may travel before any box would leave the page.
+    // Clamping the one shared offset, not each box, keeps the spacing exact.
+    const xs = Object.values(starts).map(s => s.x);
+    const ys = Object.values(starts).map(s => s.y);
+    const dxMin = -Math.min(...xs), dxMax = PDF_W - Math.max(...xs);
+    const dyMin = -Math.min(...ys), dyMax = PDF_H - Math.max(...ys);
+
     draggingRef.current = fieldId;
     didDragRef.current  = false;
     dragInfoRef.current = {
@@ -843,31 +865,37 @@ export default function PdfMapper() {
     document.body.style.cursor     = "grabbing";
     document.body.style.userSelect = "none";
 
-    // Lift the marker visually
-    const el = markerRefs.current[fieldId];
-    if (el) {
+    // Lift the markers visually
+    Object.keys(starts).forEach(id => {
+      const el = markerRefs.current[id];
+      if (!el) return;
       el.style.opacity   = "0.85";
       el.style.zIndex    = "50";
       el.style.boxShadow = "0 4px 14px rgba(0,0,0,0.35)";
       el.style.transition = "none"; // disable any CSS transition during drag
-    }
+    });
+
+    /** The pointer's travel in PDF points, held inside the page for the whole group. */
+    const travel = (me: MouseEvent, rect: DOMRect, info: { startMouseX: number; startMouseY: number }) => ({
+      dx: Math.max(dxMin, Math.min(dxMax, ((me.clientX - info.startMouseX) / rect.width)  * PDF_W)),
+      dy: Math.max(dyMin, Math.min(dyMax, ((me.clientY - info.startMouseY) / rect.height) * PDF_H)),
+    });
+
+    /** Draw every dragged marker at start + offset, straight onto the DOM. */
+    const placeMarkers = (dx: number, dy: number) => {
+      Object.entries(starts).forEach(([id, s]) => {
+        const el = markerRefs.current[id];
+        if (!el) return;
+        el.style.left = `${((s.x + dx) / PDF_W) * 100}%`;
+        el.style.top  = `${((s.y + dy) / PDF_H) * 100}%`;
+      });
+    };
 
     const onMove = (me: MouseEvent) => {
       if (!draggingRef.current || !dragInfoRef.current || !overlayRef.current) return;
-      const info = dragInfoRef.current;
-      const rect = overlayRef.current.getBoundingClientRect();
-
-      const newX = Math.max(0, Math.min(PDF_W,
-        info.startPdfX + ((me.clientX - info.startMouseX) / rect.width)  * PDF_W));
-      const newY = Math.max(0, Math.min(PDF_H,
-        info.startPdfY + ((me.clientY - info.startMouseY) / rect.height) * PDF_H));
-
+      const { dx, dy } = travel(me, overlayRef.current.getBoundingClientRect(), dragInfoRef.current);
       // Update DOM directly — bypasses React for silky performance
-      const markerEl = markerRefs.current[draggingRef.current];
-      if (markerEl) {
-        markerEl.style.left = `${(newX / PDF_W) * 100}%`;
-        markerEl.style.top  = `${(newY / PDF_H) * 100}%`;
-      }
+      placeMarkers(dx, dy);
     };
 
     const onUp = (me: MouseEvent) => {
@@ -875,34 +903,39 @@ export default function PdfMapper() {
       const info = dragInfoRef.current;
       if (!fid || !info || !overlayRef.current) return;
 
-      const rect = overlayRef.current.getBoundingClientRect();
-      const dx = me.clientX - info.startMouseX;
-      const dy = me.clientY - info.startMouseY;
-
       // Only commit if the mouse actually moved (avoids jitter on plain clicks)
-      if (Math.hypot(dx, dy) > 3) {
+      if (Math.hypot(me.clientX - info.startMouseX, me.clientY - info.startMouseY) > 3) {
         didDragRef.current = true;
         setTimeout(() => { didDragRef.current = false; }, 50);
 
-        const newX = parseFloat(Math.max(0, Math.min(PDF_W,
-          info.startPdfX + (dx / rect.width)  * PDF_W)).toFixed(1));
-        const newY = parseFloat(Math.max(0, Math.min(PDF_H,
-          info.startPdfY + (dy / rect.height) * PDF_H)).toFixed(1));
-
-        setMappings(prev => ({
-          ...prev,
-          [fid]: { ...prev[fid], x: newX, y: newY },
-        }));
+        const { dx, dy } = travel(me, overlayRef.current.getBoundingClientRect(), info);
+        // One update for the whole group, so one Undo takes it all back
+        setMappings(prev => {
+          const next = { ...prev };
+          Object.entries(starts).forEach(([id, s]) => {
+            if (!next[id]) return;
+            next[id] = {
+              ...next[id],
+              x: parseFloat((s.x + dx).toFixed(1)),
+              y: parseFloat((s.y + dy).toFixed(1)),
+            };
+          });
+          return next;
+        });
+      } else {
+        // A click, not a drag: put back any wobble drawn while the button was down
+        placeMarkers(0, 0);
       }
 
       // Restore marker style
-      const markerEl = markerRefs.current[fid];
-      if (markerEl) {
+      Object.keys(starts).forEach(id => {
+        const markerEl = markerRefs.current[id];
+        if (!markerEl) return;
         markerEl.style.opacity    = "";
         markerEl.style.zIndex     = "";
         markerEl.style.boxShadow  = "";
         markerEl.style.transition = "";
-      }
+      });
 
       draggingRef.current = null;
       dragInfoRef.current = null;
@@ -1331,6 +1364,32 @@ export default function PdfMapper() {
   }, [selection]);
 
   useEffect(() => { deleteSelectionRef.current = deleteSelection; }, [deleteSelection]);
+
+  /**
+   * Move the whole selection so its left (x) or top (y) edge lands on the value
+   * typed. Every box shifts by the same amount, held so none leaves the page,
+   * so the layout inside the selection is untouched.
+   */
+  const moveSelectionTo = useCallback((x?: number, y?: number) => {
+    setMappings(p => {
+      const boxes = selection.map(id => p[id]).filter(Boolean);
+      if (!boxes.length) return p;
+      const left = Math.min(...boxes.map(m => m.x)), right  = Math.max(...boxes.map(m => m.x));
+      const top  = Math.min(...boxes.map(m => m.y)), bottom = Math.max(...boxes.map(m => m.y));
+      const dx = x === undefined ? 0 : Math.max(-left, Math.min(PDF_W - right,  x - left));
+      const dy = y === undefined ? 0 : Math.max(-top,  Math.min(PDF_H - bottom, y - top));
+      if (!dx && !dy) return p;
+      const next = { ...p };
+      boxes.forEach(m => {
+        next[m.field_id] = {
+          ...m,
+          x: parseFloat((m.x + dx).toFixed(1)),
+          y: parseFloat((m.y + dy).toFixed(1)),
+        };
+      });
+      return next;
+    });
+  }, [selection, PDF_W, PDF_H]);
 
   /** Line the selection up on whichever edge is furthest that way already. */
   const alignSelection = useCallback((edge: "left" | "top") => {
@@ -1945,6 +2004,26 @@ export default function PdfMapper() {
                   </>
                 );
               })()}
+
+              {/* Move the selection as one: type where its left / top edge
+                  goes. Dragging any selected box or the arrow keys do the same. */}
+              {selectionBoxes.length > 0 && (
+                <>
+                  <span className="w-px h-5 bg-blue-200" />
+                  <span
+                    className="text-[11px] font-semibold text-blue-700"
+                    title="Drag any selected box, use the arrow keys, or type a position, to move them all together"
+                  >Move</span>
+                  <SizeInput tone="blue" label="X" min={0}
+                    title="Left edge of the selection, in pt from the left of the page"
+                    value={Math.round(Math.min(...selectionBoxes.map(m => m.x)) * 10) / 10}
+                    onCommit={v => moveSelectionTo(v, undefined)} />
+                  <SizeInput tone="blue" label="Y" min={0}
+                    title="Top edge of the selection, in pt from the top of the page"
+                    value={Math.round(Math.min(...selectionBoxes.map(m => m.y)) * 10) / 10}
+                    onCommit={v => moveSelectionTo(undefined, v)} />
+                </>
+              )}
 
               <span className="w-px h-5 bg-blue-200" />
               <button onClick={() => alignSelection("left")} disabled={selection.length < 2}
