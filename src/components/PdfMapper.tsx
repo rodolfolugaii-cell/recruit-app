@@ -833,6 +833,15 @@ export default function PdfMapper() {
     const mapping = mappingsRef.current[fieldId];
     if (!mapping || !overlayRef.current) return;
 
+    // A plain press on a box outside the group starts over with that box alone,
+    // as on a desktop, so what Delete removes is always what is highlighted.
+    // Ctrl/Shift leave the group to the click handler, which toggles the box.
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey &&
+        selectionRef.current.length && !selectionRef.current.includes(fieldId)) {
+      selectionRef.current = [];
+      setSelection([]);
+    }
+
     // A box that is part of a multi-box selection carries the whole selection
     // with it, as the arrow keys do; otherwise it moves on its own. Only boxes
     // on this page can be seen moving, so only they come along.
@@ -969,8 +978,13 @@ export default function PdfMapper() {
       if (e.key === "Escape" && selectionRef.current.length) {
         setSelection([]); setCtxMenu(null); return;
       }
-      if ((e.key === "Delete" || e.key === "Backspace") && selectionRef.current.length) {
-        e.preventDefault(); deleteSelectionRef.current(); return;
+      // Delete removes the group and/or the clicked box — see deleteSelection
+      if (e.key === "Delete" || e.key === "Backspace") {
+        const clicked = !!selectedId && mappingsRef.current[selectedId]?.page === currentPage;
+        if (selectionRef.current.length || clicked) {
+          e.preventDefault(); deleteSelectionRef.current();
+        }
+        return;
       }
 
       // Ctrl/Cmd+Z undoes; Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z redoes
@@ -1351,17 +1365,28 @@ export default function PdfMapper() {
 
   useEffect(() => { selectionRef.current = selection; }, [selection]);
 
+  /**
+   * Delete / Backspace and Clear mappings remove everything selected: the
+   * group (rubber band or Ctrl/Shift-click) plus the box last clicked, the one
+   * with the yellow ring — which on its own is a selection of one. A clicked
+   * box only counts when it is placed on the page on screen, so a field picked
+   * from the list on another page is never removed unseen.
+   */
   const deleteSelection = useCallback(() => {
-    if (!selection.length) return;
+    const ids = new Set(selection);
+    if (selectedId && mappings[selectedId]?.page === currentPage) ids.add(selectedId);
+    const doomed = [...ids].filter(id => mappings[id]);
+    if (!doomed.length) return;
     setMappings(p => {
       const n = { ...p };
-      selection.forEach(id => delete n[id]);
+      doomed.forEach(id => delete n[id]);
       return n;
     });
-    showMsg(`Cleared ${selection.length} mapping${selection.length === 1 ? "" : "s"}. Save All to keep it.`);
+    showMsg(`Deleted ${doomed.length} box${doomed.length === 1 ? "" : "es"} — Ctrl+Z to undo, Save All to keep it.`);
     setSelection([]);
     setSelectedId(null);
-  }, [selection]);
+    setCtxMenu(null);
+  }, [selection, selectedId, mappings, currentPage]);
 
   useEffect(() => { deleteSelectionRef.current = deleteSelection; }, [deleteSelection]);
 
@@ -2292,9 +2317,14 @@ export default function PdfMapper() {
                           e.stopPropagation();
                           setCtxMenu(null);
                           if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                            const leaving = selection.includes(m.field_id);
                             setSelection(prev => prev.includes(m.field_id)
                               ? prev.filter(id => id !== m.field_id)
                               : [...prev, m.field_id]);
+                            // The press gave it the yellow ring; a box taken out
+                            // of the group must lose that too, or Delete would
+                            // still remove it
+                            if (leaving) setSelectedId(cur => (cur === m.field_id ? null : cur));
                             return;
                           }
                           setSelectedId(m.field_id);
