@@ -570,7 +570,7 @@ export default function PdfMapper() {
       showMsg(carried
         ? `Loaded ${Object.keys(map).length} mappings — Boy/s and Girl/s are now a count box + an Age/s box. Place the 2 new Age/s boxes, then Save All.`
         : split
-          ? `Loaded ${Object.keys(map).length} mappings — ${split} new one-per-digit boxes were laid across their old box (ID 988A date of birth). Check them, then Save All.`
+          ? `Loaded ${Object.keys(map).length} mappings — ${split} new one-per-character boxes were laid across their old box (ID 988A date of birth / HKID number). Check them, then Save All.`
           : `Loaded ${Object.keys(map).length} saved mappings across ${FORMS.filter(f => !f.generated).length} forms`);
     })();
   }, []);

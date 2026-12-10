@@ -60,6 +60,12 @@ export const ID988A_PARAGRAPHS: string[][] = [
  *                  split into its digit cells until those are placed (see
  *                  cellsFromBaseBoxes). The figures below are only the
  *                  starting point when nothing was placed at all.
+ *   HKID number    Eight boxes — the longest HKID is two letters and six
+ *                  digits — filled from the first. The check digit keeps its
+ *                  own box in brackets after them. Also once a single box, so
+ *                  split the same way as the date of birth. If the printed
+ *                  form has a different count, add or remove boxes in PDF
+ *                  Mapper; the value fills whatever is placed.
  */
 export const ID988A_COMBS: CombSpec[] = [
   { base: "id988a_surname",     label: "Surname in English",
@@ -72,17 +78,22 @@ export const ID988A_COMBS: CombSpec[] = [
     page: 1, x: 385, y: 558, w: 14, h: 14, pitch: 14,   count: 2 },
   { base: "id988a_dob_yyyy",    label: "Date of birth — yyyy",
     page: 1, x: 425, y: 558, w: 10.5, h: 14, pitch: 10.5, count: 4 },
+  { base: "id988a_hkid_number", label: "HKID number",
+    page: 1, x: 242, y: 622, w: 13, h: 14, pitch: 13.1, count: 8 },
 ];
 
-/** Every cell of a comb, as fields the mapper can place individually. */
-const combFields = (spec: CombSpec): FieldDef[] =>
-  Array.from({ length: spec.count }, (_, i) => ({
+/** Every cell of the named comb, as fields the mapper can place individually. */
+const combFields = (base: string): FieldDef[] => {
+  const spec = ID988A_COMBS.find(c => c.base === base);
+  if (!spec) throw new Error(`No comb declared for ${base}`);
+  return Array.from({ length: spec.count }, (_, i) => ({
     id: combCellId(spec.base, i + 1),
     label: `${spec.label} — box ${i + 1}`,
     type: "text" as const,
     defaultW: spec.w,
     defaultH: spec.h,
   }));
+};
 
 /** A dd / mm / yyyy trio of single boxes — date of issue, date of expiry and
  *  "permitted to remain until". Date of birth is boxed a digit at a time
@@ -112,8 +123,8 @@ export const ID988A_SECTIONS: FormSection[] = [
       { id: "id988a_type_extension",    label: "1(c) Extension of stay",              type: "checkbox" },
 
       // One box per letter, as the form prints them
-      ...combFields(ID988A_COMBS[0]),
-      ...combFields(ID988A_COMBS[1]),
+      ...combFields("id988a_surname"),
+      ...combFields("id988a_given_names"),
       { id: "id988a_maiden_surname", label: "Maiden surname",         type: "text", defaultW: 42  },
       { id: "id988a_name_chinese",   label: "Name in Chinese",        type: "text", defaultW: 140 },
       { id: "id988a_alias",          label: "Alias (if any)",         type: "text", defaultW: 450 },
@@ -121,9 +132,9 @@ export const ID988A_SECTIONS: FormSection[] = [
       { id: "id988a_sex_male",   label: "Sex — Male",   type: "checkbox" },
       { id: "id988a_sex_female", label: "Sex — Female", type: "checkbox" },
       // One box per digit: dd, mm, yyyy
-      ...combFields(ID988A_COMBS[2]),
-      ...combFields(ID988A_COMBS[3]),
-      ...combFields(ID988A_COMBS[4]),
+      ...combFields("id988a_dob_dd"),
+      ...combFields("id988a_dob_mm"),
+      ...combFields("id988a_dob_yyyy"),
       { id: "id988a_place_of_birth", label: "Place of birth", type: "text", defaultW: 58 },
 
       { id: "id988a_marital_single",    label: "Marital — Bachelor/Spinster", type: "checkbox" },
@@ -134,7 +145,8 @@ export const ID988A_SECTIONS: FormSection[] = [
 
       { id: "id988a_hkid_yes",    label: "HKID — Yes",         type: "checkbox" },
       { id: "id988a_hkid_no",     label: "HKID — No",          type: "checkbox" },
-      { id: "id988a_hkid_number", label: "HKID number",        type: "text", defaultW: 105 },
+      // One box per character, like the names; the check digit stays one box
+      ...combFields("id988a_hkid_number"),
       { id: "id988a_hkid_check",  label: "HKID check digit",   type: "text", defaultW: 16  },
       { id: "id988a_nationality", label: "Nationality",        type: "text", defaultW: 42  },
       { id: "id988a_occupation",  label: "Occupation",         type: "text", defaultW: 42  },
@@ -254,7 +266,7 @@ export const ID988A_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
 
   id988a_hkid_yes:    { page: 1, x: 175, y: 617 },
   id988a_hkid_no:     { page: 1, x: 175, y: 636 },
-  id988a_hkid_number: { page: 1, x: 242, y: 622 },
+  // HKID number cells come from their comb, below
   id988a_hkid_check:  { page: 1, x: 355, y: 622 },
   id988a_nationality: { page: 1, x: 452, y: 636 },
   id988a_occupation:  { page: 1, x: 560, y: 636 },
