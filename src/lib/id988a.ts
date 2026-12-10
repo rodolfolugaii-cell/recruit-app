@@ -32,6 +32,7 @@ import type { Employer } from "./employers";
 import type { FieldDef, FormSection } from "./pdfForms";
 import { formDate } from "./formDates";
 import { combCellId, combCellPosition, type CombSpec } from "./pdfCombs";
+import { composeFullName, namePartsOf, tidyNamePart } from "./nameParts";
 
 /** Measured from the supplied scan, not assumed. */
 export const ID988A_PAGE_W = 1222;
@@ -400,6 +401,28 @@ export function splitName(full: string | null | undefined): { surname: string; g
   return { surname: parts[parts.length - 1], given: parts.slice(0, -1).join(" ") };
 }
 
+/**
+ * The helper's surname and given names for the two name rows.
+ *
+ * /apply and the Edit form save the name part by part (lib/nameParts), and
+ * those parts are used as they are: the surname is exactly the Last Name, so
+ * "DELA CRUZ" stays whole and a suffix never takes its place. Given names are
+ * the rest in printed order — "MARIA SANTOS JR.". Only an application saved
+ * before the split, with nothing but full_name, falls back to splitName().
+ */
+export function helperNameOf(
+  applicant: { full_name?: string | null; form_data?: unknown },
+): { surname: string; given: string } {
+  const parts = namePartsOf(applicant.form_data);
+  if (parts?.lastName.trim()) {
+    return {
+      surname: tidyNamePart(parts.lastName),
+      given:   composeFullName({ firstName: parts.firstName, middleName: parts.middleName, suffix: parts.suffix }),
+    };
+  }
+  return splitName(applicant.full_name);
+}
+
 /** dd / mm / yyyy split out of a stored date, for the boxed date cells. */
 function dateParts(value?: string | null): { dd: string; mm: string; yyyy: string } {
   const printed = formDate(value);           // dd/mm/yyyy, or ""
@@ -430,7 +453,7 @@ export function buildId988aValues(
 ): FieldValues {
   const fd    = applicant.form_data ?? {};
   const terms = contract?.terms ?? {};
-  const name  = splitName(applicant.full_name);
+  const name  = helperNameOf(applicant);
   const dob   = dateParts(applicant.date_of_birth);
   const marital = (fd.maritalStatus ?? "").toLowerCase();
 
@@ -521,7 +544,7 @@ export function id988aGaps(
 ): string[] {
   const fd = applicant.form_data ?? {};
   const gaps: string[] = [];
-  if (!splitName(applicant.full_name).surname) gaps.push("helper's name");
+  if (!helperNameOf(applicant).surname) gaps.push("helper's name");
   if (!applicant.date_of_birth)   gaps.push("date of birth");
   if (!applicant.nationality)     gaps.push("nationality");
   if (!applicant.gender)          gaps.push("sex");

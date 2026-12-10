@@ -34,6 +34,7 @@ import { cropForForm } from "@/lib/pdfTemplates";
 import { fullPageCrop, type Crop } from "@/lib/pdfCrop";
 import type { Id988aApplicant } from "@/lib/id988a";
 import { sizeFor, type FieldMapping } from "@/lib/pdfDraw";
+import { parseCombCell } from "@/lib/pdfCombs";
 import {
   saveContractFieldEdits, needsFieldEditsMigration,
   type Contract, type FieldOverrides, type FieldPositions,
@@ -60,13 +61,21 @@ function formFacts(formId: string) {
     FIELD_TYPES: Object.fromEntries(
       form.sections.flatMap(sec => sec.fields.map(f => [f.id, f.type])),
     ) as Record<string, string>,
-    FIELD_LABELS: Object.fromEntries(
-      form.sections.flatMap(sec => sec.fields.map(f => [f.id, f.label])),
-    ) as Record<string, string>,
+    FIELD_LABELS: Object.fromEntries([
+      ...form.sections.flatMap(sec => sec.fields.map(f => [f.id, f.label])),
+      // A comb is edited as one word, so its base id needs a name too
+      ...(form.combs ?? []).map(c => [c.base, c.label]),
+    ]) as Record<string, string>,
     /** Lines that flow as one paragraph, so the editor can say so. */
     PARAGRAPH_OF: Object.fromEntries(
       form.paragraphs.flatMap(ids => ids.map(id => [id, ids])),
     ) as Record<string, string[]>,
+    /**
+     * Rows printed as one box per letter (lib/pdfCombs) — on ID 988A, the
+     * surname and given names. Clicking any box of one edits the whole word,
+     * and the word is shown spread a letter per box, exactly as it will print.
+     */
+    COMB_BASES: new Set((form.combs ?? []).map(c => c.base)),
   };
 }
 
@@ -116,8 +125,14 @@ export default function ContractSheetEditor({
   onEmployerCreated: (e: Employer) => void;
   onCancelNewEmployer: () => void;
 }) {
-  const { form, PDF_W, PDF_H, PAGES, FIELD_TYPES, FIELD_LABELS, PARAGRAPH_OF } =
+  const { form, PDF_W, PDF_H, PAGES, FIELD_TYPES, FIELD_LABELS, PARAGRAPH_OF, COMB_BASES } =
     useMemo(() => formFacts(formId), [formId]);
+
+  /** What a click on this box edits: a comb's box edits its whole word. */
+  const editTarget = useCallback((id: string): string => {
+    const cell = parseCombCell(id);
+    return cell && COMB_BASES.has(cell.base) ? cell.base : id;
+  }, [COMB_BASES]);
 
   /** Where a value sits in its box, matching stampFields exactly. */
   const alignOf = useCallback((m: FieldMapping): "left" | "center" => {
@@ -240,6 +255,35 @@ export default function ContractSheetEditor({
     return moved ? { ...m, x: moved.x, y: moved.y } : m;
   }, [positions]);
 
+  /** A comb's boxes as they currently sit, in the order the letters fill them. */
+  const combCells = useCallback((base: string): FieldMapping[] => (
+    mappings
+      .filter(m => parseCombCell(m.field_id)?.base === base)
+      .map(boxOf)
+      .sort((a, b) => (a.page - b.page) || (a.x - b.x))
+  ), [mappings, boxOf]);
+
+  /**
+   * The letter in each comb box, spread exactly as spreadCombs() does at export:
+   * the word in capitals, one character per box, left to right. While a comb is
+   * being edited its boxes follow the draft, so the name fills in as it's typed.
+   * A correction typed into a single box (possible before combs were edited as
+   * a word) is ignored here because the export ignores it too.
+   */
+  const combLetters = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const base of COMB_BASES) {
+      const word = (editingId === base ? draft : valueOf(base)).trim().toUpperCase();
+      combCells(base).forEach((cell, i) => { out[cell.field_id] = word[i] ?? ""; });
+    }
+    return out;
+  }, [COMB_BASES, combCells, editingId, draft, valueOf]);
+
+  /** What a text box shows: a comb's box shows its one letter. */
+  const shownOf = useCallback((id: string): string => (
+    id in combLetters ? combLetters[id] : valueOf(id)
+  ), [combLetters, valueOf]);
+
   const pageMappings = useMemo(
     () => mappings.filter(m => m.page === page),
     [mappings, page],
@@ -264,9 +308,12 @@ export default function ContractSheetEditor({
     if (!canEdit(id)) return;
     if (move) return;                    // a move is in progress; finish it first
     setCtxMenu(null);
-    setEditingId(id);
-    setDraft(valueOf(id));
-  }, [canEdit, move, valueOf]);
+    const target = editTarget(id);
+    // Another box of the comb already being typed into: carry on typing
+    if (target === editingId) { inputRef.current?.focus(); return; }
+    setEditingId(target);
+    setDraft(valueOf(target));
+  }, [canEdit, move, valueOf, editTarget, editingId]);
 
   /** Tick one of a Yes/No or unit pair, clearing whichever it excludes. */
   const toggleCheck = useCallback((id: string) => {
@@ -283,18 +330,25 @@ export default function ContractSheetEditor({
   const commitEdit = useCallback(() => {
     if (!editingId) return;
     const id = editingId;
+    const isComb = COMB_BASES.has(id);
+    // A comb word loses stray spaces: each one would cost a printed box
+    const text = isComb ? draft.trim().replace(/\s+/g, " ") : draft;
     setOverrides(prev => {
       const next = { ...prev };
       const auto = typeof computed[id] === "string" ? (computed[id] as string) : "";
       // Typing the automatic value back is a way of asking for it to stay
       // automatic, so the override is dropped rather than frozen at today's text
-      if (draft === auto) delete next[id];
-      else next[id] = draft;
+      if (text === (isComb ? auto.trim().toUpperCase() : auto)) delete next[id];
+      else next[id] = text;
+      // Letters once typed into single boxes of this comb are superseded by the word
+      if (isComb) {
+        for (const k of Object.keys(next)) if (parseCombCell(k)?.base === id) delete next[k];
+      }
       return next;
     });
     setDirty(true);
     setEditingId(null);
-  }, [editingId, draft, computed]);
+  }, [editingId, draft, computed, COMB_BASES]);
 
   const cancelEdit = useCallback(() => setEditingId(null), []);
 
@@ -499,9 +553,26 @@ export default function ContractSheetEditor({
     );
   }
 
-  const editingBox = editingId
-    ? boxOf(mappings.find(m => m.field_id === editingId)!)
-    : null;
+  // A comb word has no box of its own, so its editor anchors to the row of
+  // boxes on this sheet, spanning the first to the last.
+  const editingComb = !!editingId && COMB_BASES.has(editingId);
+  const editingBox: FieldMapping | null = (() => {
+    if (!editingId) return null;
+    if (editingComb) {
+      const cells = combCells(editingId).filter(c => c.page === page);
+      if (!cells.length) return null;
+      const left   = Math.min(...cells.map(c => c.x));
+      const top    = Math.min(...cells.map(c => c.y));
+      const right  = Math.max(...cells.map(c => c.x + c.w));
+      const bottom = Math.max(...cells.map(c => c.y + c.h));
+      return { ...cells[0], x: left, y: top, w: right - left, h: bottom - top };
+    }
+    const m = mappings.find(x => x.field_id === editingId);
+    return m ? boxOf(m) : null;
+  })();
+  // More letters than boxes: say so while typing, since the rest won't print
+  const combBoxCount = editingComb && editingId ? combCells(editingId).length : 0;
+  const combOverflow = editingComb ? draft.trim().replace(/\s+/g, " ").length - combBoxCount : 0;
 
   return (
     <div className="p-4">
@@ -694,8 +765,11 @@ export default function ContractSheetEditor({
           // The editing input is rendered separately, on top of everything
           if (isEditing) return null;
 
-          const edited = id in overrides;
+          // A comb box counts as edited when its word is; while the word is
+          // being typed, every box of the row lights up together
+          const edited = editTarget(id) in overrides;
           const nudged = id in positions;
+          const inEditedComb = !!editingId && editingId !== id && editTarget(id) === editingId;
           const style: React.CSSProperties = {
             position: "absolute",
             left:   `${(box.x / PDF_W) * 100}%`,
@@ -752,7 +826,7 @@ export default function ContractSheetEditor({
             );
           }
 
-          const text = valueOf(id);
+          const text = shownOf(id);
           return (
             <div
               key={id}
@@ -780,6 +854,8 @@ export default function ContractSheetEditor({
               } ${
                 isMoving
                   ? "ring-2 ring-blue-500 bg-blue-100/70 z-30"
+                  : inEditedComb
+                  ? "ring-1 ring-blue-500 bg-blue-100/70"
                   : edited
                     ? (showBoxes
                         ? "border border-emerald-500/70 bg-emerald-100/50 hover:bg-emerald-200/70"
@@ -802,8 +878,38 @@ export default function ContractSheetEditor({
           );
         })}
 
+        {/* ── Comb editor: the word is typed in the chip under the row, and the
+               boxes above fill a letter each as it goes ── */}
+        {editingBox && pxPerPt > 0 && editingComb && (
+          <FloatingChip
+            pageW={PDF_W} pageH={PDF_H}
+            box={editingBox}
+            label={FIELD_LABELS[editingId!] ?? editingId!}
+            note={combOverflow > 0
+              ? `${combOverflow} letter${combOverflow === 1 ? "" : "s"} past the last box won’t print`
+              : undefined}
+            onApply={commitEdit}
+            onCancel={cancelEdit}
+            input={
+              <input
+                ref={inputRef}
+                value={draft}
+                onChange={e => setDraft(e.target.value.toUpperCase())}
+                onMouseDown={e => e.stopPropagation()}
+                onKeyDown={e => {
+                  if (e.key === "Enter") { e.preventDefault(); commitEdit(); }
+                  if (e.key === "Escape") { e.preventDefault(); cancelEdit(); }
+                }}
+                aria-label={FIELD_LABELS[editingId!] ?? editingId!}
+                spellCheck={false}
+                className="w-48 rounded bg-white px-1.5 py-0.5 text-[12px] font-semibold tracking-wider text-gray-900 outline-none"
+              />
+            }
+          />
+        )}
+
         {/* ── Inline editor, positioned exactly over its box ── */}
-        {editingBox && pxPerPt > 0 && (
+        {editingBox && pxPerPt > 0 && !editingComb && (
           <>
             <input
               ref={inputRef}
@@ -871,9 +977,9 @@ export default function ContractSheetEditor({
               onClick={() => beginEdit(ctxMenu.id)}
               className="w-full text-left px-3 py-1.5 hover:bg-gray-100 text-gray-700"
             >Edit text</button>
-            {ctxMenu.id in overrides && (
+            {editTarget(ctxMenu.id) in overrides && (
               <button
-                onClick={() => clearOverride(ctxMenu.id)}
+                onClick={() => clearOverride(editTarget(ctxMenu.id))}
                 className="w-full text-left px-3 py-1.5 hover:bg-gray-100 text-gray-700"
               >Reset text to automatic</button>
             )}
@@ -898,11 +1004,13 @@ export default function ContractSheetEditor({
  * so the controls never land off the sheet.
  */
 function FloatingChip({
-  box, label, note, onApply, onCancel, pageW, pageH,
+  box, label, note, input, onApply, onCancel, pageW, pageH,
 }: {
   box: FieldMapping;
   label: string;
   note?: string;
+  /** A text box inside the chip — used where the value is typed away from its boxes. */
+  input?: React.ReactNode;
   onApply: () => void;
   onCancel: () => void;
   /** The chip anchors against the page edge, and the two forms differ in size. */
@@ -927,6 +1035,7 @@ function FloatingChip({
       className="flex items-center gap-1 bg-gray-900 text-white rounded-md shadow-lg px-1.5 py-1 whitespace-nowrap"
     >
       <span className="text-[10px] text-gray-300 px-1 max-w-[220px] truncate">{label}</span>
+      {input}
       {note && <span className="text-[10px] text-amber-300 px-1 max-w-[260px] truncate">{note}</span>}
       <button
         onClick={onApply}
