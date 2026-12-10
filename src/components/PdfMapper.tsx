@@ -35,7 +35,7 @@ import {
   DEFAULT_FORM_ID, FORMS, fieldLookup, formOwnsField, getDefaultDims, getForm,
   templateImageName, type FieldType, type FormDef,
 } from "@/lib/pdfForms";
-import { combCellId, parseCombCell } from "@/lib/pdfCombs";
+import { cellsFromBaseBoxes, combCellId, parseCombCell } from "@/lib/pdfCombs";
 
 const BUCKET = "pdf-templates";
 
@@ -489,6 +489,7 @@ export default function PdfMapper() {
       setCrops(loadedCrops);
 
       let carried = 0;
+      let split = 0;
       FORMS.forEach(f => {
         const look = fieldLookup(f);
 
@@ -508,6 +509,14 @@ export default function PdfMapper() {
             w: dims.w, h: dims.h,
           };
           carried++;
+        });
+
+        // A field that became one box per character keeps its placed box:
+        // the new cells start split evenly across it (see cellsFromBaseBoxes).
+        // The old row stays in the table but no form claims it any more.
+        cellsFromBaseBoxes(Object.values(map), f.combs ?? []).forEach(cell => {
+          map[cell.field_id] = { ...cell, label: look[cell.field_id]?.label ?? cell.field_id };
+          split++;
         });
 
         // A form measured off its scan ships approximate positions. Fill only
@@ -540,7 +549,9 @@ export default function PdfMapper() {
       setMappings(map);
       showMsg(carried
         ? `Loaded ${Object.keys(map).length} mappings — Boy/s and Girl/s are now a count box + an Age/s box. Place the 2 new Age/s boxes, then Save All.`
-        : `Loaded ${Object.keys(map).length} saved mappings across ${FORMS.filter(f => !f.generated).length} forms`);
+        : split
+          ? `Loaded ${Object.keys(map).length} mappings — ${split} new one-per-digit boxes were laid across their old box (ID 988A date of birth). Check them, then Save All.`
+          : `Loaded ${Object.keys(map).length} saved mappings across ${FORMS.filter(f => !f.generated).length} forms`);
     })();
   }, []);
 

@@ -21,7 +21,8 @@ import {
   ID988B_DEFAULT_POSITIONS, ID988B_PAGE_H, ID988B_PAGE_W,
   ID988B_PARAGRAPHS, ID988B_SECTIONS,
 } from "./id988b";
-import { isCombCellOf, type CombSpec } from "./pdfCombs";
+import { cellsFromBaseBoxes, isCombCellOf, type CombSpec } from "./pdfCombs";
+import type { FieldMapping } from "./pdfDraw";
 
 export type FieldType = "text" | "checkbox" | "date" | "image" | "signature";
 
@@ -396,11 +397,18 @@ export function formOwnsField(form: FormDef, fieldId: string): boolean {
   return formFieldIds(form).has(fieldId) || isCombCellOf(fieldId, combBases(form));
 }
 
-/** Only the rows belonging to one form, comb cells included. */
-export function mappingsForFormDef<T extends { field_id: string }>(rows: T[], form: FormDef): T[] {
+/**
+ * Only the rows belonging to one form, comb cells included — plus the cells of
+ * any comb that is still sitting in its old single box (cellsFromBaseBoxes),
+ * so a field turned into a comb keeps printing before its cells are placed.
+ */
+export function mappingsForFormDef<T extends FieldMapping>(rows: T[], form: FormDef): T[] {
   const declared = formFieldIds(form);
   const bases    = combBases(form);
-  return rows.filter(m => declared.has(m.field_id) || isCombCellOf(m.field_id, bases));
+  return [
+    ...rows.filter(m => declared.has(m.field_id) || isCombCellOf(m.field_id, bases)),
+    ...cellsFromBaseBoxes(rows, form.combs ?? []),
+  ];
 }
 
 /** Storage object name for one page of a form's template. */

@@ -94,6 +94,39 @@ export function combCellCount(
 }
 
 /**
+ * Cells for a comb that used to be one ordinary box.
+ *
+ * When a field becomes a comb (ID 988A's date of birth was one box each for
+ * dd, mm and yyyy), its saved box is still in the mapping table under the base
+ * id — PDF Mapper's Save All only ever upserts. Until the comb's own cells are
+ * placed, they are laid across that old box, split evenly and keeping its
+ * page, height, size and alignment. So the value keeps printing where someone
+ * already put it, rather than vanishing until PDF Mapper is reopened, and the
+ * mapper starts the new cells there too.
+ *
+ * A comb with any cell of its own placed, or with no old box, gets nothing.
+ */
+export function cellsFromBaseBoxes<T extends FieldMapping>(rows: T[], specs: CombSpec[]): T[] {
+  const out: T[] = [];
+  for (const spec of specs) {
+    const old = rows.find(r => r.field_id === spec.base);
+    if (!old || !(old.w > 0)) continue;
+    if (rows.some(r => parseCombCell(r.field_id)?.base === spec.base)) continue;
+
+    const pitch = old.w / spec.count;
+    for (let n = 1; n <= spec.count; n++) {
+      out.push({
+        ...old,
+        field_id: combCellId(spec.base, n),
+        x: parseFloat((old.x + (n - 1) * pitch).toFixed(1)),
+        w: parseFloat(pitch.toFixed(1)),
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * Spread each comb's value one character per placed cell.
  *
  * Cells are filled in the order they sit on the page, not the order they were

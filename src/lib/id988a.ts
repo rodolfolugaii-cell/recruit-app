@@ -49,15 +49,29 @@ export const ID988A_PARAGRAPHS: string[][] = [
 ];
 
 /**
- * The two name rows are printed as a row of little squares, one per letter, so
- * they are mapped that way. Measured off the scan: the first cell starts at
- * x 143 and they repeat every 23.9pt across to the right-hand rule.
+ * Fields printed as a row of little squares, one per character, so they are
+ * mapped that way.
+ *
+ *   names          Measured off the scan: the first cell starts at x 143 and
+ *                  they repeat every 23.9pt across to the right-hand rule.
+ *   date of birth  dd, mm and yyyy each a comb of their own (2 + 2 + 4), so a
+ *                  day typed on the sheet can never run into the month. Once a
+ *                  single box each; a box already placed for one of them is
+ *                  split into its digit cells until those are placed (see
+ *                  cellsFromBaseBoxes). The figures below are only the
+ *                  starting point when nothing was placed at all.
  */
 export const ID988A_COMBS: CombSpec[] = [
   { base: "id988a_surname",     label: "Surname in English",
     page: 1, x: 143, y: 440, w: 22, h: 16, pitch: 23.9, count: 19 },
   { base: "id988a_given_names", label: "Given names in English",
     page: 1, x: 143, y: 471, w: 22, h: 16, pitch: 23.9, count: 19 },
+  { base: "id988a_dob_dd",      label: "Date of birth — dd",
+    page: 1, x: 340, y: 558, w: 14, h: 14, pitch: 14,   count: 2 },
+  { base: "id988a_dob_mm",      label: "Date of birth — mm",
+    page: 1, x: 385, y: 558, w: 14, h: 14, pitch: 14,   count: 2 },
+  { base: "id988a_dob_yyyy",    label: "Date of birth — yyyy",
+    page: 1, x: 425, y: 558, w: 10.5, h: 14, pitch: 10.5, count: 4 },
 ];
 
 /** Every cell of a comb, as fields the mapper can place individually. */
@@ -70,7 +84,9 @@ const combFields = (spec: CombSpec): FieldDef[] =>
     defaultH: spec.h,
   }));
 
-/** A dd / mm / yyyy trio, which this form uses in five places. */
+/** A dd / mm / yyyy trio of single boxes — date of issue, date of expiry and
+ *  "permitted to remain until". Date of birth is boxed a digit at a time
+ *  instead; see ID988A_COMBS. */
 const dateCells = (prefix: string, label: string): FieldDef[] => [
   { id: `${prefix}_dd`,   label: `${label} — dd`,   type: "text", defaultW: 28 },
   { id: `${prefix}_mm`,   label: `${label} — mm`,   type: "text", defaultW: 28 },
@@ -104,7 +120,10 @@ export const ID988A_SECTIONS: FormSection[] = [
 
       { id: "id988a_sex_male",   label: "Sex — Male",   type: "checkbox" },
       { id: "id988a_sex_female", label: "Sex — Female", type: "checkbox" },
-      ...dateCells("id988a_dob", "Date of birth"),
+      // One box per digit: dd, mm, yyyy
+      ...combFields(ID988A_COMBS[2]),
+      ...combFields(ID988A_COMBS[3]),
+      ...combFields(ID988A_COMBS[4]),
       { id: "id988a_place_of_birth", label: "Place of birth", type: "text", defaultW: 58 },
 
       { id: "id988a_marital_single",    label: "Marital — Bachelor/Spinster", type: "checkbox" },
@@ -224,9 +243,7 @@ export const ID988A_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
 
   id988a_sex_male:       { page: 1, x:  91, y: 565 },
   id988a_sex_female:     { page: 1, x: 164, y: 565 },
-  id988a_dob_dd:         { page: 1, x: 340, y: 558 },
-  id988a_dob_mm:         { page: 1, x: 385, y: 558 },
-  id988a_dob_yyyy:       { page: 1, x: 425, y: 558 },
+  // Date of birth cells come from their combs, below
   id988a_place_of_birth: { page: 1, x: 545, y: 566 },
 
   id988a_marital_single:    { page: 1, x: 133, y: 594 },
