@@ -48,6 +48,10 @@ export const ID988A_PARAGRAPHS: string[][] = [
   ["id988a_convicted_details_1","id988a_convicted_details_2"],
 ];
 
+/** A contact row of `count` 13pt boxes from (x, y) on form page 2. */
+const contactComb = (base: string, label: string, x: number, y: number, count: number): CombSpec =>
+  ({ base, label, page: 1, x, y, w: 12, h: 14, pitch: 13, count });
+
 /**
  * Fields printed as a row of little squares, one per character, so they are
  * mapped that way.
@@ -66,6 +70,10 @@ export const ID988A_PARAGRAPHS: string[][] = [
  *                  split the same way as the date of birth. If the printed
  *                  form has a different count, add or remove boxes in PDF
  *                  Mapper; the value fills whatever is placed.
+ *   contact        Telephone 12 boxes (a Philippine mobile is 11 digits, a
+ *                  Hong Kong number 8), Ext. 4, Fax 8, E-mail 30 — each once a
+ *                  single box and split the same way. The counts are a
+ *                  starting point, not measured; adjust them in PDF Mapper.
  */
 export const ID988A_COMBS: CombSpec[] = [
   { base: "id988a_surname",     label: "Surname in English",
@@ -80,6 +88,10 @@ export const ID988A_COMBS: CombSpec[] = [
     page: 1, x: 425, y: 558, w: 10.5, h: 14, pitch: 10.5, count: 4 },
   { base: "id988a_hkid_number", label: "HKID number",
     page: 1, x: 242, y: 622, w: 13, h: 14, pitch: 13.1, count: 8 },
+  contactComb("id988a_contact_tel", "Contact telephone no.",  718, 262, 12),
+  contactComb("id988a_contact_ext", "Ext.",                  1000, 262, 4),
+  contactComb("id988a_fax",         "Fax no.",               1115, 262, 8),
+  contactComb("id988a_email",       "E-mail address",         718, 292, 30),
 ];
 
 /** Every cell of the named comb, as fields the mapper can place individually. */
@@ -167,10 +179,11 @@ export const ID988A_SECTIONS: FormSection[] = [
       { id: "id988a_domicile_address_2", label: "Domicile address (line 2)", type: "text", defaultW: 190 },
       { id: "id988a_domicile_address_3", label: "Domicile address (line 3)", type: "text", defaultW: 190 },
 
-      { id: "id988a_contact_tel", label: "Contact telephone no.", type: "text", defaultW: 260 },
-      { id: "id988a_contact_ext", label: "Ext.",                  type: "text", defaultW: 30  },
-      { id: "id988a_fax",         label: "Fax no.",               type: "text", defaultW: 80  },
-      { id: "id988a_email",       label: "E-mail address",        type: "text", defaultW: 470 },
+      // One box per character, like the names
+      ...combFields("id988a_contact_tel"),
+      ...combFields("id988a_contact_ext"),
+      ...combFields("id988a_fax"),
+      ...combFields("id988a_email"),
 
       { id: "id988a_employer_name",      label: "Current employer — name",           type: "text", defaultW: 390 },
       { id: "id988a_employer_address_1", label: "Current employer — address (line 1)", type: "text", defaultW: 390 },
@@ -288,10 +301,7 @@ export const ID988A_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
   id988a_domicile_address_2:{ page: 1, x: 815, y: 220 },
   id988a_domicile_address_3:{ page: 1, x: 815, y: 238 },
 
-  id988a_contact_tel: { page: 1, x:  718, y: 262 },
-  id988a_contact_ext: { page: 1, x: 1000, y: 262 },
-  id988a_fax:         { page: 1, x: 1115, y: 262 },
-  id988a_email:       { page: 1, x:  718, y: 292 },
+  // Telephone, Ext., Fax and E-mail cells come from their combs, below
 
   id988a_employer_name:      { page: 1, x: 800, y: 330 },
   id988a_employer_address_1: { page: 1, x: 800, y: 362 },
@@ -526,7 +536,9 @@ export function buildId988aValues(
     // before that the apply form has never asked where she lives.
     id988a_present_address_1: employerAddress || fd.currentLocation || "",
 
-    id988a_contact_tel: applicant.mobile ?? "",
+    // Digits only (and a leading +): the number fills a box per character,
+    // and a space or dash would spend a box on nothing
+    id988a_contact_tel: (applicant.mobile ?? "").replace(/[^\d+]/g, ""),
 
     id988a_employer_name:      employer?.name ?? "",
     id988a_employer_address_1: employerAddress,

@@ -73,7 +73,8 @@ function formFacts(formId: string) {
     /**
      * Rows printed as one box per letter (lib/pdfCombs) — on ID 988A, the
      * surname, given names, date of birth (dd, mm and yyyy each a row of
-     * their own) and HKID number; on ID 988B, every HKID number. Clicking any
+     * their own), HKID number, telephone, ext., fax and e-mail; on ID 988B,
+     * every HKID number. Clicking any
      * box of one edits the whole word,
      * and the word is shown spread a letter per box, exactly as it will print.
      */
