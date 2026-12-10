@@ -11,6 +11,7 @@ import { kidsOf } from "@/lib/kids";
 import { applicationNoOf } from "@/lib/applicationNo";
 import { EmployerBadge, useEmployerDirectory } from "@/components/EmployerAssign";
 import EmployeeId from "@/components/EmployeeId";
+import EmployeeIdEditor from "@/components/EmployeeIdEditor";
 import ApplicantDocuments from "@/components/ApplicantDocuments";
 import Pagination from "@/components/Pagination";
 import { invalidatePaged, loadPage, needsRevalidate, pageCountFor } from "@/lib/pagedCache";
@@ -310,6 +311,15 @@ export default function RecruiterDashboard() {
   const listsChanged = useCallback(() => {
     invalidatePaged("applicants:");
     setReloadKey((k) => k + 1);
+  }, []);
+
+  /* ── Employee ID edited in the biodata header ── */
+  // EmployeeIdEditor has already written it. The card here is updated in place;
+  // cached copies on the other boards are not, so they are dropped.
+  const handleEmployeeCodeSaved = useCallback((id: string, code: string) => {
+    setApplicants((p) => p.map((a) => (a.id === id ? { ...a, employee_code: code } : a)));
+    setSelected((p) => (p?.id === id ? { ...p, employee_code: code } : p));
+    invalidatePaged("applicants:");
   }, []);
 
   /* ── Send for Review (also called from drag-drop) ── */
@@ -759,7 +769,13 @@ export default function RecruiterDashboard() {
           >
             <div className="p-3 border-b border-gray-200 flex justify-between items-center bg-white">
               <h2 className="text-xs font-bold text-gray-600 uppercase tracking-widest flex items-center gap-2">
-                Applicant Biodata <EmployeeId code={selectedApplicant.employee_code} />
+                Applicant Biodata{" "}
+                <EmployeeIdEditor
+                  key={selectedApplicant.id}
+                  applicantId={selectedApplicant.id}
+                  code={selectedApplicant.employee_code}
+                  onSaved={(code) => handleEmployeeCodeSaved(selectedApplicant.id, code)}
+                />
               </h2>
               <button onClick={() => setSelected(null)} className="text-gray-400 hover:text-gray-600 text-2xl font-semibold leading-none p-2">&times;</button>
             </div>
