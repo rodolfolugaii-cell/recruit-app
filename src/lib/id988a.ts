@@ -58,11 +58,11 @@ const contactComb = (base: string, label: string, x: number, y: number, count: n
  * The part ids are the ones the single-box trio used, so values carry over.
  */
 const dateCombs = (
-  prefix: string, label: string, y: number, ddX: number, mmX: number, yyyyX: number,
+  prefix: string, label: string, page: number, y: number, ddX: number, mmX: number, yyyyX: number,
 ): CombSpec[] => [
-  { base: `${prefix}_dd`,   label: `${label} — dd`,   page: 1, x: ddX,   y, w: 14,   h: 14, pitch: 14,   count: 2 },
-  { base: `${prefix}_mm`,   label: `${label} — mm`,   page: 1, x: mmX,   y, w: 14,   h: 14, pitch: 14,   count: 2 },
-  { base: `${prefix}_yyyy`, label: `${label} — yyyy`, page: 1, x: yyyyX, y, w: 10.5, h: 14, pitch: 10.5, count: 4 },
+  { base: `${prefix}_dd`,   label: `${label} — dd`,   page, x: ddX,   y, w: 14,   h: 14, pitch: 14,   count: 2 },
+  { base: `${prefix}_mm`,   label: `${label} — mm`,   page, x: mmX,   y, w: 14,   h: 14, pitch: 14,   count: 2 },
+  { base: `${prefix}_yyyy`, label: `${label} — yyyy`, page, x: yyyyX, y, w: 10.5, h: 14, pitch: 10.5, count: 4 },
 ];
 
 /**
@@ -90,15 +90,20 @@ const dateCombs = (
  *   travel doc     Travel document no. 12 boxes, and its dates of issue and
  *                  expiry 2 + 2 + 4 like the date of birth (dateCombs). All
  *                  typed on the sheet; split from their old single boxes too.
+ *   permitted      "Permitted to remain until" on sheet 2, 2 + 2 + 4 the same
+ *                  way. With it, every date on the form is boxed a digit at a
+ *                  time.
  */
 export const ID988A_COMBS: CombSpec[] = [
   { base: "id988a_surname",     label: "Surname in English",
     page: 1, x: 143, y: 440, w: 22, h: 16, pitch: 23.9, count: 19 },
   { base: "id988a_given_names", label: "Given names in English",
     page: 1, x: 143, y: 471, w: 22, h: 16, pitch: 23.9, count: 19 },
-  ...dateCombs("id988a_dob",    "Date of birth",  558, 340, 385, 425),
-  ...dateCombs("id988a_issue",  "Date of issue",  693, 280, 318, 356),
-  ...dateCombs("id988a_expiry", "Date of expiry", 693, 470, 508, 546),
+  ...dateCombs("id988a_dob",    "Date of birth",  1, 558, 340, 385, 425),
+  ...dateCombs("id988a_issue",  "Date of issue",  1, 693, 280, 318, 356),
+  ...dateCombs("id988a_expiry", "Date of expiry", 1, 693, 470, 508, 546),
+  // Sheet 2 (form page 3), section 4(a)
+  ...dateCombs("id988a_permitted", "Permitted to remain until", 2, 132, 530, 562, 594),
   // The old single box was 240pt wide, so 12 cells of 20pt fill the same span
   { base: "id988a_travel_doc_no", label: "Travel document no.",
     page: 1, x: 360, y: 664, w: 19, h: 14, pitch: 20, count: 12 },
@@ -127,15 +132,6 @@ const dateCombFields = (prefix: string): FieldDef[] => [
   ...combFields(`${prefix}_dd`),
   ...combFields(`${prefix}_mm`),
   ...combFields(`${prefix}_yyyy`),
-];
-
-/** A dd / mm / yyyy trio of single boxes — now only "permitted to remain
- *  until". The date of birth, issue and expiry are boxed a digit at a time
- *  instead; see dateCombs and ID988A_COMBS. */
-const dateCells = (prefix: string, label: string): FieldDef[] => [
-  { id: `${prefix}_dd`,   label: `${label} — dd`,   type: "text", defaultW: 28 },
-  { id: `${prefix}_mm`,   label: `${label} — mm`,   type: "text", defaultW: 28 },
-  { id: `${prefix}_yyyy`, label: `${label} — yyyy`, type: "text", defaultW: 42 },
 ];
 
 /** One row of the working-experience table on form page 2. */
@@ -234,7 +230,8 @@ export const ID988A_SECTIONS: FormSection[] = [
       { id: "id988a_status_employment", label: "4(a) Current status — Employment", type: "checkbox" },
       { id: "id988a_status_others",     label: "4(a) Current status — Others",     type: "checkbox" },
       { id: "id988a_status_others_text", label: "4(a) Others — specify",           type: "text", defaultW: 180 },
-      ...dateCells("id988a_permitted", "Permitted to remain until"),
+      // A digit per box, like every other date on this form
+      ...dateCombFields("id988a_permitted"),
 
       { id: "id988a_purpose_defer",    label: "4(b) Deferring home leave",        type: "checkbox" },
       { id: "id988a_defer_until_zh",   label: "4(b) Extend until (Chinese line)", type: "text", defaultW: 160 },
@@ -360,9 +357,7 @@ export const ID988A_DEFAULT_POSITIONS: Record<string, { page: number; x: number;
   id988a_status_employment:  { page: 2, x:  81, y:  98 },
   id988a_status_others:      { page: 2, x:  81, y: 132 },
   id988a_status_others_text: { page: 2, x: 150, y: 142 },
-  id988a_permitted_dd:       { page: 2, x: 530, y: 132 },
-  id988a_permitted_mm:       { page: 2, x: 562, y: 132 },
-  id988a_permitted_yyyy:     { page: 2, x: 594, y: 132 },
+  // "Permitted to remain until" cells come from their combs, below
 
   id988a_purpose_defer:     { page: 2, x:  62, y: 172 },
   id988a_defer_until_zh:    { page: 2, x: 428, y: 205 },
