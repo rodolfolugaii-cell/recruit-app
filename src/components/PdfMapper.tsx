@@ -277,6 +277,8 @@ export default function PdfMapper() {
   // so the key handler only swallows the shortcut when it did something.
   const copySelectionRef = useRef<() => boolean>(() => false);
   const pasteBoxesRef    = useRef<() => boolean>(() => false);
+  // Ctrl+S — Save All, kept current every render (see handleSave)
+  const saveRef = useRef<() => void>(() => {});
   // Ctrl+Z / Ctrl+Y — see "Undo / redo" below
   const undoRef = useRef<() => boolean>(() => false);
   const redoRef = useRef<() => boolean>(() => false);
@@ -989,10 +991,27 @@ export default function PdfMapper() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      // Never steal a key from someone typing in the sidebar or a size box
       const el = document.activeElement as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" ||
-                 el.tagName === "SELECT" || el.isContentEditable)) return;
+      const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" ||
+                              el.tagName === "SELECT" || el.isContentEditable);
+
+      // Ctrl/Cmd+S is Save All, from anywhere on the page — never the browser's
+      // "save this web page". A size box being typed in is left first: it
+      // commits on blur, and the save then runs on the next tick, once that
+      // value is in the mapping it saves.
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (typing && el) {
+          el.blur();
+          window.setTimeout(() => saveRef.current(), 0);
+        } else {
+          saveRef.current();
+        }
+        return;
+      }
+
+      // Never steal any other key from someone typing in the sidebar or a size box
+      if (typing) return;
 
       // Escape drops the rubber-band selection, Delete clears what it holds
       if (e.key === "Escape" && selectionRef.current.length) {
@@ -1477,8 +1496,47 @@ export default function PdfMapper() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsaved.total]);
 
+  /* ── "Saved" flash ────────────────────────────────────────────────────────
+     A large green tick over the middle of whatever part of the sheet is on
+     screen, which then fades — so a save made with Ctrl+S, where nothing was
+     clicked, is unmistakably confirmed. Shown only when the save succeeded. */
+  const [savedFlash, setSavedFlash] = useState<{ x: number; y: number; fading: boolean } | null>(null);
+  const flashTimersRef = useRef<number[]>([]);
+  const showSavedFlash = useCallback(() => {
+    // The centre of the visible part of the sheet; the window's if it is not up
+    const r = overlayRef.current?.getBoundingClientRect();
+    const left   = Math.max(r?.left ?? 0, 0);
+    const right  = Math.min(r?.right ?? window.innerWidth, window.innerWidth);
+    const top    = Math.max(r?.top ?? 0, 0);
+    const bottom = Math.min(r?.bottom ?? window.innerHeight, window.innerHeight);
+    const onScreen = right > left && bottom > top;
+    const x = onScreen ? (left + right) / 2 : window.innerWidth / 2;
+    const y = onScreen ? (top + bottom) / 2 : window.innerHeight / 2;
+
+    flashTimersRef.current.forEach(t => window.clearTimeout(t));
+    setSavedFlash({ x, y, fading: false });
+    flashTimersRef.current = [
+      window.setTimeout(() => setSavedFlash(f => (f ? { ...f, fading: true } : f)), 700),
+      window.setTimeout(() => setSavedFlash(null), 1400),
+    ];
+  }, []);
+  useEffect(() => () => flashTimersRef.current.forEach(t => window.clearTimeout(t)), []);
+
   // ── Save mappings to Supabase ────────────────────────────────────────────────
+  // One save at a time: Ctrl+S held or pressed twice must not start a second
+  // upsert-and-delete while the first is still running.
+  const savingRef = useRef(false);
   const handleSave = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try { await saveAll(); }
+    finally { savingRef.current = false; }
+  };
+  // No deps on purpose: Ctrl+S must save the mapping as it is now, and
+  // handleSave closes over this render's state
+  useEffect(() => { saveRef.current = () => { void handleSave(); }; });
+
+  const saveAll = async () => {
     const rows = Object.values(mappings)
       .filter(m => m.field_id !== SETTINGS_ROW_ID && !isCropRow(m.field_id));
 
@@ -1573,6 +1631,7 @@ export default function PdfMapper() {
         return;
       }
       setSaveStatus("saved");
+      showSavedFlash();
       const forms = FORMS.filter(f => rows.some(m => formOwnsField(f, m.field_id))).length;
       showMsg(`✓ Saved ${rows.length} mappings across ${forms} form${forms === 1 ? "" : "s"}` +
         (removed.length ? ` · removed ${removed.length} cleared box${removed.length === 1 ? "" : "es"}` : ""));
@@ -2665,6 +2724,28 @@ export default function PdfMapper() {
         </div>
       </div>
       </>
+      )}
+
+      {/* ── "Saved" tick — centred on the visible sheet, then fades ── */}
+      {savedFlash && (
+        <div
+          role="status" aria-live="polite"
+          className="fixed z-[60] pointer-events-none"
+          style={{
+            left: savedFlash.x, top: savedFlash.y,
+            transform: `translate(-50%, -50%) scale(${savedFlash.fading ? 0.9 : 1})`,
+            opacity: savedFlash.fading ? 0 : 1,
+            transition: "opacity 600ms ease, transform 600ms ease",
+          }}
+        >
+          <div className="w-24 h-24 rounded-full bg-green-500 shadow-2xl flex items-center justify-center ring-8 ring-green-500/20">
+            <svg viewBox="0 0 24 24" className="w-14 h-14 text-white" fill="none" stroke="currentColor"
+              strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M5 12.5l4.5 4.5L19 7.5" />
+            </svg>
+          </div>
+          <span className="sr-only">Mappings saved</span>
+        </div>
       )}
     </div>
   );
