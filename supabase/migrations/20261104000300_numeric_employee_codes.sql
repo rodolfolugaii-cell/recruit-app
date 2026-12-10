@@ -1,19 +1,23 @@
 -- ============================================================================
--- 20261104000300 — employee IDs become numbers only
+-- 20261104000300 — new employee IDs are numbers only
 --
--- 20261104000100 gave every helper a five-character ID of letters and digits
--- (e.g. 4K7Q2). IDs are now five DIGITS, e.g. 43400:
+-- 20261104000100 first gave helpers five-character IDs of letters and digits
+-- (e.g. 4K7Q2). From now on every NEW helper gets five DIGITS, e.g. 43400:
 --
 --   Range   10000–99999. Never starting with 0, so the ID survives being typed
 --           into a spreadsheet or a phone keypad without losing a digit.
 --   Space   90,000 IDs. A clash simply draws again, and the unique index from
 --           0100 remains the final guarantee.
 --
--- This file replaces the generator (so every new helper gets a numeric ID) and
--- then gives every existing helper whose ID is not already five digits a new
--- one — helpers in the Trash included. An ID that is already numeric is kept.
+-- IDs already given out are left exactly as they are, letters included
+-- (e.g. 49SD3). They are written on folders and passed around, so changing
+-- them would break every one of those references. Only the generator is
+-- replaced; a recruiter can still retype a single ID from the biodata header.
 --
--- Safe to re-run: the second run finds nothing left to convert.
+-- (An earlier version of this file also gave every lettered ID a new number.
+-- That step was taken out so existing IDs are never changed.)
+--
+-- Safe to re-run: it only replaces the function.
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION new_employee_code()
@@ -33,18 +37,3 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION new_employee_code() FROM PUBLIC;
-
--- ── Convert: one row at a time, so each new ID sees the ones before it ──────
-DO $$
-DECLARE
-  r RECORD;
-BEGIN
-  FOR r IN
-    SELECT id FROM applicants
-     WHERE employee_code IS NULL OR employee_code !~ '^[1-9][0-9]{4}$'
-     ORDER BY created_at
-  LOOP
-    UPDATE applicants SET employee_code = new_employee_code() WHERE id = r.id;
-  END LOOP;
-END;
-$$;

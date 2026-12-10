@@ -8,10 +8,11 @@
  * that saves on its own, like the employer picker. The caller only mirrors the
  * saved ID into whatever it draws.
  *
- * A typed ID follows the same rule as a generated one: five digits,
- * 10000–99999, never starting with 0 (20261104000300). Anything else would be
- * replaced the next time that file is run. The database keeps the ID unique
- * across every helper, the Trash included (applicants_employee_code_idx).
+ * A typed ID follows the same rule as a newly generated one: five digits,
+ * 10000–99999, never starting with 0 (20261104000300). Older IDs with letters,
+ * e.g. 49SD3, are kept as they are until someone retypes them here. The
+ * database keeps the ID unique across every helper, the Trash included
+ * (applicants_employee_code_idx).
  *
  * A blank ID is refused here: the database would answer a blank by drawing a
  * fresh random one, which is never what clearing the box means.
