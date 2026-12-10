@@ -24,6 +24,7 @@ import ZodiacPanel from "@/components/ZodiacPanel";
 import { kidsOf } from "@/lib/kids";
 import { applicationNoOf } from "@/lib/applicationNo";
 import { BIODATA_TEXT_ZOOM } from "@/lib/biodataView";
+import { useEscapeToClose } from "@/lib/useEscapeToClose";
 import { EmployerPicker } from "@/components/EmployerAssign";
 import EmployeeId from "@/components/EmployeeId";
 import EmployeeIdEditor from "@/components/EmployeeIdEditor";
@@ -354,6 +355,15 @@ The link, the terms and the witnesses are on the Contracts page.`
     }
   }, [applicant]);
 
+  /* ── Closing: ✕ and Esc ── */
+  // Both ask before throwing away an open edit. Esc only reaches here when
+  // nothing inside used it — an open box editor or the document viewer closes
+  // first, and the pop-up on the next press (useEscapeToClose).
+  const requestClose = useCallback(() => {
+    if (!editing || confirm("Discard unsaved changes?")) { setEditing(false); onClose(); }
+  }, [editing, onClose]);
+  useEscapeToClose(true, requestClose);
+
   return (
       <div
         // Near full screen: a narrow margin keeps the page behind in view
@@ -404,7 +414,8 @@ The link, the terms and the witnesses are on the Contracts page.`
             )}
 
             <button
-              onClick={() => { if (!editing || confirm("Discard unsaved changes?")) { setEditing(false); onClose(); } }}
+              onClick={requestClose}
+              title="Close (Esc)"
               className="text-gray-400 hover:text-gray-600 text-2xl font-semibold leading-none p-2"
             >&times;</button>
           </div>

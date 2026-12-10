@@ -606,9 +606,11 @@ export default function ContractSheetEditor({
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (ctxMenu) { setCtxMenu(null); return; }
-        if (editingId) { cancelEdit(); return; }
-        if (move) { cancelMove(); return; }
+        // Marked as handled, so the pop-up around this sheet stays open and
+        // only closes on a second Esc (useEscapeToClose)
+        if (ctxMenu) { e.preventDefault(); setCtxMenu(null); return; }
+        if (editingId) { e.preventDefault(); cancelEdit(); return; }
+        if (move) { e.preventDefault(); cancelMove(); return; }
         return;
       }
       if (!move || e.altKey) return;

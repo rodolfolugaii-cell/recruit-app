@@ -10,6 +10,7 @@ import {
 import { kidsOf } from "@/lib/kids";
 import { applicationNoOf } from "@/lib/applicationNo";
 import { BIODATA_TEXT_ZOOM } from "@/lib/biodataView";
+import { useEscapeToClose } from "@/lib/useEscapeToClose";
 import { EmployerBadge, useEmployerDirectory } from "@/components/EmployerAssign";
 import EmployeeId from "@/components/EmployeeId";
 import EmployeeIdEditor from "@/components/EmployeeIdEditor";
@@ -322,6 +323,10 @@ export default function RecruiterDashboard() {
     setSelected((p) => (p?.id === id ? { ...p, employee_code: code } : p));
     invalidatePaged("applicants:");
   }, []);
+
+  // Esc closes the biodata pop-up — after the ID editor or the document
+  // viewer, if one of those is open (useEscapeToClose)
+  useEscapeToClose(!!selectedApplicant, () => setSelected(null));
 
   /* ── Send for Review (also called from drag-drop) ── */
   const handleSendForReview = useCallback(async (id: string) => {
@@ -781,7 +786,7 @@ export default function RecruiterDashboard() {
                   onSaved={(code) => handleEmployeeCodeSaved(selectedApplicant.id, code)}
                 />
               </h2>
-              <button onClick={() => setSelected(null)} className="text-gray-400 hover:text-gray-600 text-2xl font-semibold leading-none p-2">&times;</button>
+              <button onClick={() => setSelected(null)} title="Close (Esc)" className="text-gray-400 hover:text-gray-600 text-2xl font-semibold leading-none p-2">&times;</button>
             </div>
 
             {/* The biodata, 20% larger to be readable (BIODATA_TEXT_ZOOM) */}
