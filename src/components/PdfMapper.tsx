@@ -539,11 +539,31 @@ export default function PdfMapper() {
 
         // A form measured off its scan ships approximate positions. Fill only
         // the gaps, so a box someone has already placed is never moved.
+        //
+        // And only gaps that were never filled. Once a form has been saved, a
+        // field without a box was cleared on purpose, and seeding it again
+        // brought back the very box someone deleted — on top of the ones they
+        // had placed instead — waiting to be saved again by the next Save All.
+        // So: an ordinary field is seeded only on a form with nothing saved,
+        // and a comb only while none of its cells exists (saved, or split from
+        // its old single box). A comb new to a saved form still gets its row;
+        // one whose cells someone has started placing keeps just those.
         if (!f.defaultPositions) return;
+        const formSaved = data.some((row: Mapping) => formOwnsField(f, row.field_id));
+        const combsPresent = new Set(
+          Object.keys(map).map(id => parseCombCell(id)?.base).filter(Boolean),
+        );
+        const isCombCell = (id: string) => {
+          const cell = parseCombCell(id);
+          return !!cell && !!f.combs?.some(c => c.base === cell.base);
+        };
         Object.entries(f.defaultPositions).forEach(([id, pos]) => {
           if (map[id]) return;
           const def = look[id];
           if (!def) return;
+          if (isCombCell(id)
+            ? combsPresent.has(parseCombCell(id)!.base)
+            : formSaved) return;
           const d = getDefaultDims(f, id);
           map[id] = {
             field_id: id, label: def.label, field_type: def.type,
