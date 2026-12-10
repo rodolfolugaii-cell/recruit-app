@@ -25,6 +25,7 @@ import {
 } from "@/lib/applicantOptions";
 import { agesMismatch, formatAges, formatCount, kidsOf, resolveCount } from "@/lib/kids";
 import { SUFFIX_OPTIONS, composeFullName, namePartsOf, tidyNameParts } from "@/lib/nameParts";
+import { defaultApplicationNo } from "@/lib/applicationNo";
 
 /* ── Types (structurally match the dashboards' Applicant) ─────────────────── */
 export interface EditableWE {
@@ -41,6 +42,8 @@ export interface EditableApplicant {
   gender: string;
   mobile: string;
   form_data: {
+    // Typed by a recruiter; blank means the default — see lib/applicationNo
+    applicationNo?: string;
     // The name part by part (see lib/nameParts) — absent on applications sent
     // before /apply split the name
     firstName?: string;          middleName?: string;
@@ -219,6 +222,8 @@ export default function ApplicantEditForm({
         form_data: {
           ...draft.form_data,
           ...(anyPart ? parts : {}),
+          // Cleared → undefined, which drops the key so the default returns
+          applicationNo: fd.applicationNo?.trim() || undefined,
           boysAges:     kids.boysAges,
           girlsAges:    kids.girlsAges,
           numberOfKids: kids.total,
@@ -248,6 +253,22 @@ export default function ApplicantEditForm({
   return (
     <div className="flex flex-col">
       <div className="p-5 space-y-1">
+
+        {/* ── Application No. — the placeholder is what prints while it is blank ── */}
+        <Section title="Application" />
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+          <Field label="Application No.">
+            <input
+              value={fd.applicationNo ?? ""}
+              onChange={e => setFd("applicationNo", e.target.value.toUpperCase())}
+              placeholder={defaultApplicationNo(draft.id)}
+              className={inp}
+            />
+          </Field>
+          <p className="col-span-1 md:col-span-2 self-end pb-2 text-[11px] text-gray-400">
+            Leave blank to use {defaultApplicationNo(draft.id)}. Prints on both biodata PDFs.
+          </p>
+        </div>
 
         {/* ── Personal ── */}
         <Section title="Personal Details" />

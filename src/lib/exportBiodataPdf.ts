@@ -13,6 +13,7 @@
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { kidsOf } from "./kids";
 import { ageFrom, formDate } from "./formDates";
+import { applicationNoOf } from "./applicationNo";
 import {
   downloadPdf, drawImageField, flowParagraphs, safeFilename, stampFields,
   type FieldValues,
@@ -66,6 +67,7 @@ export interface ApplicantForExport {
   signature_url?: string | null;
   signed_at?:     string | null;
   form_data: {
+    applicationNo?:     string;   // typed by a recruiter — see lib/applicationNo
     placeOfBirth?:      string;
     currentLocation?:   string;
     height?:            string;
@@ -132,7 +134,7 @@ function buildValues(ap: ApplicantForExport): Record<string, string | boolean> {
 
   const v: Record<string, string | boolean> = {
     // ── Application header ────────────────────────────────────────────────
-    application_no:        ap.id.substring(0, 8).toUpperCase(),
+    application_no:        applicationNoOf(ap),
 
     // ── Contract status (checkboxes) ──────────────────────────────────────
     // The apply form stores "First-Timer (No HK Experience)"; older rows used

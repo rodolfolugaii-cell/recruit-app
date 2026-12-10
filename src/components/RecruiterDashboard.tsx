@@ -8,6 +8,7 @@ import {
   isPointOverTrash, DELETED_STATUS,
 } from "@/components/TrashZone";
 import { kidsOf } from "@/lib/kids";
+import { applicationNoOf } from "@/lib/applicationNo";
 import { EmployerBadge, useEmployerDirectory } from "@/components/EmployerAssign";
 import EmployeeId from "@/components/EmployeeId";
 import ApplicantDocuments from "@/components/ApplicantDocuments";
@@ -40,6 +41,7 @@ interface Applicant {
   passport_path?: string | null;
   visa_path?:     string | null;
   form_data: {
+    applicationNo?: string;      // typed by a recruiter — see lib/applicationNo
     placeOfBirth?: string;       currentLocation?: string;
     height?: string;             weight?: string;
     maritalStatus?: string;      education?: string;
@@ -780,10 +782,18 @@ export default function RecruiterDashboard() {
 
                     {/* ── Section title + contract status ── */}
                     <div className="mb-2 pb-2 border-b border-gray-300">
-                      <p className="font-bold text-[10px] mb-1.5">
-                        PERSONAL PARTICULAR{" "}
-                        <span className="font-normal">(Please write in BOLD/CAPITAL Letters)</span>
-                      </p>
+                      <div className="flex items-baseline justify-between gap-3 mb-1.5">
+                        <p className="font-bold text-[10px]">
+                          PERSONAL PARTICULAR{" "}
+                          <span className="font-normal">(Please write in BOLD/CAPITAL Letters)</span>
+                        </p>
+                        <span className="text-[10px] whitespace-nowrap">
+                          Application No.:&nbsp;
+                          <span className="border-b border-gray-400 inline-block min-w-[80px] font-medium">
+                            {applicationNoOf(ap)}
+                          </span>
+                        </span>
+                      </div>
                       <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px]">
                         {["Finished Contract", "Terminated", "Break of Contract", "Plan to Break"].map((s) => (
                           <span key={s} className="flex items-center gap-1">

@@ -28,6 +28,7 @@ import {
 } from "./pdfDraw";
 import { ageFrom, formDate } from "./formDates";
 import { kidsOf } from "./kids";
+import { applicationNoOf } from "./applicationNo";
 import type { ApplicantForExport, WEEntry } from "./exportBiodataPdf";
 
 /* ── Page metrics ─────────────────────────────────────────────────────────── */
@@ -315,7 +316,7 @@ async function drawCertification(s: Sheet, ap: ApplicantForExport) {
   // Left: the few reference details this record actually holds. Inventing
   // SSS / TIN / NBI boxes we never collect would only look complete.
   const refs: [string, string][] = [
-    ["Ref. No.",     (ap.id ?? "").substring(0, 8).toUpperCase()],
+    ["Ref. No.",     applicationNoOf(ap)],
     ["Date Applied", formDate(ap.created_at)],
     ["Nationality",  ap.nationality ?? ""],
     ["Date Signed",  formDate(ap.signed_at)],
