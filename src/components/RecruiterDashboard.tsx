@@ -9,6 +9,7 @@ import {
 } from "@/components/TrashZone";
 import { kidsOf } from "@/lib/kids";
 import { applicationNoOf } from "@/lib/applicationNo";
+import { BIODATA_TEXT_ZOOM } from "@/lib/biodataView";
 import { EmployerBadge, useEmployerDirectory } from "@/components/EmployerAssign";
 import EmployeeId from "@/components/EmployeeId";
 import EmployeeIdEditor from "@/components/EmployeeIdEditor";
@@ -760,14 +761,17 @@ export default function RecruiterDashboard() {
       {/* ── Profile Modal ── */}
       {selectedApplicant && (
         <div
-          className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
+          // Near full screen, like the For Review pop-up: a narrow margin keeps
+          // the board behind in view
+          className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-2 sm:p-4 backdrop-blur-sm"
           onClick={() => setSelected(null)}
         >
           <div
-            className="bg-white rounded-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto shadow-xl border border-gray-200 flex flex-col"
+            // Header and footer stay put; only the biodata scrolls
+            className="bg-white rounded-xl w-full h-full shadow-xl border border-gray-200 flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-3 border-b border-gray-200 flex justify-between items-center bg-white">
+            <div className="p-3 border-b border-gray-200 flex justify-between items-center bg-white flex-shrink-0">
               <h2 className="text-xs font-bold text-gray-600 uppercase tracking-widest flex items-center gap-2">
                 Applicant Biodata{" "}
                 <EmployeeIdEditor
@@ -780,7 +784,9 @@ export default function RecruiterDashboard() {
               <button onClick={() => setSelected(null)} className="text-gray-400 hover:text-gray-600 text-2xl font-semibold leading-none p-2">&times;</button>
             </div>
 
-            <div className="p-5 bg-white text-gray-900 leading-tight" style={{ fontSize: "13px" }}>
+            {/* The biodata, 20% larger to be readable (BIODATA_TEXT_ZOOM) */}
+            <div className="flex-1 min-h-0 overflow-y-auto bg-white">
+            <div className="p-5 text-gray-900 leading-tight" style={{ fontSize: "13px", zoom: BIODATA_TEXT_ZOOM }}>
               {(() => {
                 const fd = selectedApplicant.form_data;
                 const ap = selectedApplicant;
@@ -1051,8 +1057,9 @@ export default function RecruiterDashboard() {
                 );
               })()}
             </div>
+            </div>
 
-            <div className="p-6 border-t border-gray-100 bg-gray-50 flex justify-between items-center gap-3">
+            <div className="p-6 border-t border-gray-100 bg-gray-50 flex justify-between items-center gap-3 flex-shrink-0">
               <button
                 onClick={() => handleSendForReview(selectedApplicant.id)}
                 disabled={sendingId === selectedApplicant.id}

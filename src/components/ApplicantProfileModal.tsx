@@ -23,6 +23,7 @@ import ApplicantEditForm, { type EditableApplicant } from "@/components/Applican
 import ZodiacPanel from "@/components/ZodiacPanel";
 import { kidsOf } from "@/lib/kids";
 import { applicationNoOf } from "@/lib/applicationNo";
+import { BIODATA_TEXT_ZOOM } from "@/lib/biodataView";
 import { EmployerPicker } from "@/components/EmployerAssign";
 import EmployeeId from "@/components/EmployeeId";
 import EmployeeIdEditor from "@/components/EmployeeIdEditor";
@@ -355,15 +356,17 @@ The link, the terms and the witnesses are on the Contracts page.`
 
   return (
       <div
-        className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
+        // Near full screen: a narrow margin keeps the page behind in view
+        className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-2 sm:p-4 backdrop-blur-sm"
         // While editing, a stray backdrop click must not silently bin the edits
         onClick={() => { if (!editing) onClose(); }}
       >
         <div
-          className="bg-white rounded-xl max-w-6xl w-full max-h-[90vh] overflow-y-auto shadow-xl border border-gray-200 flex flex-col"
+          // Header, tabs and footer stay put; only the middle scrolls
+          className="bg-white rounded-xl w-full h-full shadow-xl border border-gray-200 flex flex-col overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="p-3 border-b border-gray-200 flex justify-between items-center gap-4 bg-white">
+          <div className="p-3 border-b border-gray-200 flex justify-between items-center gap-4 bg-white flex-shrink-0">
             <h2 className="text-xs font-bold text-gray-600 uppercase tracking-widest flex-shrink-0 flex items-center gap-2">
               {editing ? "Editing Biodata" : "Applicant Biodata"}
               {/* Read-only while the edit form is open: its save hands back
@@ -408,7 +411,7 @@ The link, the terms and the witnesses are on the Contracts page.`
 
           {/* ── Tabs — hidden while editing, which owns the whole modal ── */}
           {!editing && (
-            <div className="px-3 pt-2 border-b border-gray-200 flex gap-1 bg-white">
+            <div className="px-3 pt-2 border-b border-gray-200 flex gap-1 bg-white flex-shrink-0">
               {([
                 ["biodata",  "Biodata"],
                 ["contract", "ID 407 Contract"],
@@ -433,13 +436,17 @@ The link, the terms and the witnesses are on the Contracts page.`
             </div>
           )}
 
+          {/* ── The scrolling middle ── */}
+          <div className="flex-1 min-h-0 overflow-y-auto">
           {/* ── Edit mode replaces the read-only biodata view ── */}
           {editing ? (
-            <ApplicantEditForm
-              applicant={applicant as unknown as EditableApplicant}
-              onCancel={() => setEditing(false)}
-              onSaved={handleApplicantSaved}
-            />
+            <div style={{ zoom: BIODATA_TEXT_ZOOM }}>
+              <ApplicantEditForm
+                applicant={applicant as unknown as EditableApplicant}
+                onCancel={() => setEditing(false)}
+                onSaved={handleApplicantSaved}
+              />
+            </div>
           ) : profileTab !== "biodata" ? (
             !contractLoaded
               ? <div className="p-10 text-center text-sm text-gray-400">Loading contract…</div>
@@ -477,10 +484,14 @@ The link, the terms and the witnesses are on the Contracts page.`
                   onCancelNewEmployer={() => setNewEmployerMode(false)}
                 />
           ) : (
-          /* Biodata on the left, zodiac / fortune panel on the right.
-             Stacks vertically below lg so the modal still works on a tablet. */
-          <div className="flex flex-col lg:flex-row">
-          <div className="flex-1 min-w-0 p-5 bg-white text-gray-900 leading-tight" style={{ fontSize: "13px" }}>
+          /* Biodata on the left, zodiac / fortune panel on the right, each
+             scrolling on its own on a wide screen so the panel stays beside the
+             biodata however far down it is read. Stacks vertically below lg,
+             where the middle scrolls as one. Both are drawn 20% larger
+             (BIODATA_TEXT_ZOOM). */
+          <div className="flex flex-col lg:flex-row lg:h-full">
+          <div className="flex-1 min-w-0 bg-white lg:overflow-y-auto">
+          <div className="p-5 text-gray-900 leading-tight" style={{ fontSize: "13px", zoom: BIODATA_TEXT_ZOOM }}>
             {(() => {
               const fd = applicant.form_data;
               const ap = applicant;
@@ -751,19 +762,24 @@ The link, the terms and the witnesses are on the Contracts page.`
               );
             })()}
           </div>
+          </div>
 
           {/* ── Zodiac / fortune sidebar ──
-              Sticky with its own scroll so it stays beside the biodata
-              however far down the form the recruiter reads. ── */}
-          <aside className="w-full lg:w-[320px] flex-shrink-0 border-t lg:border-t-0 lg:border-l border-gray-200 bg-slate-50/60 lg:sticky lg:top-0 lg:self-start lg:max-h-[calc(90vh-120px)] lg:overflow-y-auto">
-            <ZodiacPanel dob={applicant.date_of_birth} name={applicant.full_name} />
+              Its own scroll on a wide screen, so it stays beside the biodata
+              however far down the form the recruiter reads. 384px is the old
+              320px panel at the larger size, so it lays out the same. ── */}
+          <aside className="w-full lg:w-[384px] flex-shrink-0 border-t lg:border-t-0 lg:border-l border-gray-200 bg-slate-50/60 lg:overflow-y-auto">
+            <div style={{ zoom: BIODATA_TEXT_ZOOM }}>
+              <ZodiacPanel dob={applicant.date_of_birth} name={applicant.full_name} />
+            </div>
           </aside>
           </div>
           )}
+          </div>{/* end of the scrolling middle */}
 
           {/* Footer is hidden in edit mode — the edit form brings its own */}
           {!editing && (
-          <div className="p-6 border-t border-gray-100 bg-amber-50 flex justify-between items-center gap-3">
+          <div className="p-6 border-t border-gray-100 bg-amber-50 flex justify-between items-center gap-3 flex-shrink-0">
             <div>{footerStart}</div>
             <div className="flex items-center gap-2">
               {/* A contract needs an employer to be against, so this only

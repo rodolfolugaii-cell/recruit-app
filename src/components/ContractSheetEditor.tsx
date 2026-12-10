@@ -929,7 +929,9 @@ export default function ContractSheetEditor({
       <div
         ref={scrollRef}
         className="border border-gray-300 rounded-lg overflow-auto bg-gray-100"
-        style={{ maxHeight: "calc(90vh - 260px)" }}
+        // The pop-up is near full screen; this is what is left under its
+        // header, tabs, footer and this sheet's own toolbar
+        style={{ maxHeight: "max(320px, calc(100vh - 310px))" }}
       >
       <div
         className="relative bg-white select-none overflow-hidden"
