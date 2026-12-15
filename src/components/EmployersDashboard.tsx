@@ -498,15 +498,25 @@ export default function EmployersDashboard() {
     }
   };
 
-  // Searching a helper's name finds the employer they are placed with
+  // Searching a helper's name finds the employer they are placed with.
+  // Employer ID matches come first — the exact ID, then IDs starting with what
+  // was typed — so typing an ID puts that employer at the top.
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return employers;
-    return employers.filter(e =>
+    const matches = employers.filter(e =>
       [e.name, e.employer_code, e.contact_person, e.address, e.email, e.phone].some(v => v?.toLowerCase().includes(q)) ||
       (helpersByEmployer.get(e.id) ?? []).some(h =>
         h.full_name.toLowerCase().includes(q) || !!h.employee_code?.toLowerCase().includes(q))
     );
+    const idRank = (e: Employer) => {
+      const code = (e.employer_code ?? "").toLowerCase();
+      return code === q ? 0 : code.startsWith(q) ? 1 : code.includes(q) ? 2 : 3;
+    };
+    return matches
+      .map((e, i) => ({ e, i, rank: idRank(e) }))
+      .sort((a, b) => (a.rank - b.rank) || (a.i - b.i))   // stable within a rank
+      .map(x => x.e);
   }, [employers, helpersByEmployer, search]);
 
   // A helper whose employer is in the Trash counts as unassigned
@@ -525,12 +535,20 @@ export default function EmployersDashboard() {
     <div ref={rootRef} className="scroll-mt-4">
       {/* ── Toolbar ── */}
       <div className="flex flex-wrap items-center gap-3 mb-6">
-        <input
-          value={search}
-          onChange={e => { setSearch(e.target.value); setPage(1); }}
-          placeholder="Search employers or helpers…"
-          className="flex-1 min-w-[200px] max-w-sm rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none text-gray-900 bg-white"
-        />
+        <div className="relative flex-1 min-w-[220px] max-w-md">
+          <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400">
+            <path fillRule="evenodd" d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.45 4.39l3.08 3.08a.75.75 0 11-1.06 1.06l-3.08-3.08A7 7 0 012 9z" clipRule="evenodd" />
+          </svg>
+          <input
+            type="search"
+            value={search}
+            onChange={e => { setSearch(e.target.value); setPage(1); }}
+            placeholder="Search Employer ID, employer name or helper…"
+            aria-label="Search employers by Employer ID, name, or a helper placed with them"
+            className="w-full rounded-lg border border-gray-300 pl-8 pr-3 py-2 text-sm focus:border-blue-500 focus:outline-none text-gray-900 bg-white"
+          />
+        </div>
         <span className="text-sm text-gray-400">
           {visible.length} of {employers.length}
           {helpers.length > 0 && ` · ${unplaced} helper${unplaced === 1 ? "" : "s"} unassigned`}
