@@ -593,7 +593,7 @@ The link, the terms and the witnesses are on the Contracts page.`
                         <span className="border-b border-gray-300 w-8 font-medium">{fd?.familyMembersCount ?? ""}</span>
                       </div>
                       <div className="flex gap-2">
-                        <BiodataFL label="Mobile:" value={ap.mobile} cls="flex-1" />
+                        <BiodataFL label="WhatsApp:" value={ap.mobile} cls="flex-1" />
                         <BiodataFL label="Place of Birth:" value={fd?.placeOfBirth} cls="flex-1" />
                         <BiodataFL label="Current Location:" value={fd?.currentLocation} cls="flex-1" />
                       </div>

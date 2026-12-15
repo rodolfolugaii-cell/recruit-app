@@ -512,7 +512,7 @@ export default function ForReviewDashboard() {
                     <span className="font-medium">{applicant.gender}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-gray-400">Mobile:</span>
+                    <span className="text-gray-400">WhatsApp:</span>
                     <span className="font-medium">{applicant.mobile}</span>
                   </div>
                   <div className="flex justify-between">

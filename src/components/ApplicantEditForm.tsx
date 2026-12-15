@@ -310,8 +310,8 @@ export default function ApplicantEditForm({
               {GENDER_OPTIONS.map(v => <option key={v}>{v}</option>)}
             </select>
           </Field>
-          <Field label="Mobile">
-            <input value={draft.mobile ?? ""} onChange={e => setTop("mobile", e.target.value)} className={inp} />
+          <Field label="WhatsApp Number">
+            <input value={draft.mobile ?? ""} onChange={e => setTop("mobile", e.target.value)} type="tel" placeholder="+852 / +63 ..." className={inp} />
           </Field>
           <Field label="Place of Birth">
             <input value={fd.placeOfBirth ?? ""} onChange={e => setFd("placeOfBirth", e.target.value)} className={inp} />

@@ -345,8 +345,8 @@ interface Conflict { name: boolean; mobile: boolean }
  * not go on; they can only change what they typed.
  */
 function ConflictDialog({ conflict, onClose }: { conflict: Conflict; onClose: () => void }) {
-  const what = conflict.name && conflict.mobile ? "this name and this mobile number"
-             : conflict.name ? "this name" : "this mobile number";
+  const what = conflict.name && conflict.mobile ? "this name and this WhatsApp number"
+             : conflict.name ? "this name" : "this WhatsApp number";
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
       <div role="alertdialog" aria-modal="true" className="bg-white rounded-xl shadow-2xl border border-gray-200 max-w-sm w-full">
@@ -362,7 +362,7 @@ function ConflictDialog({ conflict, onClose }: { conflict: Conflict; onClose: ()
             Each person can apply only once, so this application cannot continue.
           </p>
           <p className="text-sm text-gray-500 mt-2 leading-relaxed">
-            If you applied before, enter your name and mobile number exactly as you did then to edit that
+            If you applied before, enter your name and WhatsApp number exactly as you did then to edit that
             application. If you think this is a mistake, please contact our team.
           </p>
         </div>
@@ -391,7 +391,7 @@ function DuplicateDialog({ name, onEdit, onKeep }: { name: string; onEdit: () =>
           <h3 className="font-bold text-gray-900">You have already applied</h3>
           <p className="text-sm text-gray-500 mt-2 leading-relaxed">
             We already have an application for <span className="font-semibold text-gray-700">{name}</span> with
-            this mobile number. Only your first application is kept, so a new one would not be used.
+            this WhatsApp number. Only your first application is kept, so a new one would not be used.
           </p>
           <p className="text-sm text-gray-500 mt-2 leading-relaxed">
             Would you like to edit your submission instead? We&apos;ll fill in the form with what you sent before.
@@ -602,7 +602,12 @@ export default function ApplicantForm() {
       if (error) throw error;
       setSubmitted(true);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+      // Supabase errors are plain objects, not Error instances — read their
+      // message rather than printing "[object Object]". The database still says
+      // "mobile number"; the form asks for a WhatsApp number, so say that.
+      const raw = err instanceof Error ? err.message
+        : (err as { message?: string } | null)?.message ?? String(err);
+      const msg = raw.replace(/\bmobile number\b/gi, "WhatsApp number");
       alert(/signature_url|signed_at/.test(msg)
         ? "Signatures need a one-time database update. Ask your administrator to run:\n\n" +
           "ALTER TABLE applicants\n  ADD COLUMN IF NOT EXISTS signature_url TEXT,\n  ADD COLUMN IF NOT EXISTS signed_at     TIMESTAMPTZ;"
@@ -764,8 +769,12 @@ export default function ApplicantForm() {
               </select>
             </div>
             <div>
-              <label className={lbl}>Mobile *</label>
-              <input value={data.mobile} onChange={e => set("mobile", e.target.value)} type="tel" required placeholder="+852..." className={inp} />
+              {/* Stored as `mobile`: the duplicate check and the "edit my earlier
+                  application" lookup match on it, so numbers given before this
+                  was asked as a WhatsApp number still find their application */}
+              <label className={lbl}>WhatsApp Number *</label>
+              <input value={data.mobile} onChange={e => set("mobile", e.target.value)} type="tel" required placeholder="+852 / +63 ..." className={inp} />
+              <p className="mt-1 text-[11px] text-gray-400">The number you use on WhatsApp, with the country code — it&apos;s how we&apos;ll contact you.</p>
             </div>
             <div>
               <label className={lbl}>Current Location *</label>
@@ -1065,7 +1074,7 @@ export default function ApplicantForm() {
             <div>
               <p className="font-semibold text-gray-800">{fullName || "—"}</p>
               <p className="text-sm text-gray-500">{[data.nationality, data.gender].filter(Boolean).join(" · ")}</p>
-              <p className="text-xs text-gray-400 mt-0.5">{data.mobile}</p>
+              {data.mobile && <p className="text-xs text-gray-400 mt-0.5">WhatsApp {data.mobile}</p>}
             </div>
           </div>
 

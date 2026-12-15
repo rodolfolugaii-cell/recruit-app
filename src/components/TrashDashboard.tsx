@@ -422,7 +422,7 @@ export default function TrashDashboard() {
               )}
               title={item.full_name}
               badge={item.duplicate_of && (
-                <span title="Same name and mobile as an earlier application — sent here automatically"
+                <span title="Same name or WhatsApp number as an earlier application — sent here automatically"
                   className="ml-2 align-middle text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">
                   Duplicate
                 </span>

@@ -296,7 +296,7 @@ function AssignHelperDialog({
           <p className="text-xs text-gray-500 mt-0.5 truncate">to <span className="font-semibold text-gray-700">{employer.name}</span></p>
           <input
             autoFocus value={q} onChange={e => setQ(e.target.value)}
-            placeholder="Search by name, ID, mobile or nationality…"
+            placeholder="Search by name, ID, WhatsApp number or nationality…"
             className="mt-3 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none text-gray-900 bg-white"
           />
         </div>

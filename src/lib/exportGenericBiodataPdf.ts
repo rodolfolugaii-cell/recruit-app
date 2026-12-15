@@ -421,7 +421,7 @@ export async function buildGenericBiodataPdf(ap: ApplicantForExport): Promise<Ui
   row(s, [["Place of Birth", fd.placeOfBirth], ["Sex", ap.gender]]);
   row(s, [["Citizenship", ap.nationality], ["Civil Status", fd.maritalStatus]]);
   row(s, [["Height", fd.height ? `${fd.height} cm` : ""], ["Weight", fd.weight ? `${fd.weight} kg` : ""]]);
-  row(s, [["Religion", fd.religion], ["Cell Phone", ap.mobile]]);
+  row(s, [["Religion", fd.religion], ["WhatsApp", ap.mobile]]);
   row(s, [["Present Location", fd.currentLocation], ["Family Members", fd.familyMembersCount]]);
   row(s, [["No. of Children", kids.total], ["Boy/s", kids.boys]]);
   row(s, [["Boys' Ages", kids.boysAges], ["Girl/s", kids.girls]]);
