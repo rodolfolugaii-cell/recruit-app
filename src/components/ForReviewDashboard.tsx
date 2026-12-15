@@ -10,7 +10,11 @@ import {
 import { EmployerBadge, useEmployerDirectory } from "@/components/EmployerAssign";
 import EmployeeId from "@/components/EmployeeId";
 import Pagination from "@/components/Pagination";
+import BoardFilterBar from "@/components/BoardFilterBar";
 import { invalidatePaged, loadPage, needsRevalidate, pageCountFor } from "@/lib/pagedCache";
+import {
+  EMPTY_BOARD_FILTERS, boardFilterParts, boardFiltersKey, isFiltering, type BoardFilters,
+} from "@/lib/boardFilters";
 import ApplicantProfileModal, { type ProfileApplicant } from "@/components/ApplicantProfileModal";
 
 /** The profile modal owns the full applicant shape — see ApplicantProfileModal.tsx */
@@ -84,11 +88,19 @@ function CardSnapshot({ applicant }: { applicant: Applicant }) {
    pagedCache keeps each page once seen. ── */
 const REVIEW_KEY = "applicants:review";
 
-async function fetchReviewPage(from: number, to: number) {
-  const { data, error, count } = await supabase
+async function fetchReviewPage(from: number, to: number, filters: BoardFilters) {
+  let q = supabase
     .from("applicants")
     .select("*", { count: "exact" })
-    .eq("status", "For Review")
+    .eq("status", "For Review");
+  // Search, age and contract status narrow the query itself, so every page
+  // and the count describe the filtered list (lib/boardFilters)
+  const f = boardFilterParts(filters);
+  if (f.search)         q = q.or(f.search);
+  if (f.statuses)       q = q.in("form_data->>contractStatus", f.statuses);
+  if (f.bornOnOrBefore) q = q.lte("date_of_birth", f.bornOnOrBefore);
+  if (f.bornAfter)      q = q.gt("date_of_birth", f.bornAfter);
+  const { data, error, count } = await q
     .order("created_at", { ascending: false })
     .range(from, to);
   if (error) throw error;
@@ -114,6 +126,16 @@ export default function ForReviewDashboard() {
   const [reloadKey, setReloadKey]        = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
 
+  /* ── Search and filters ── */
+  const [filters, setFilters]            = useState<BoardFilters>(EMPTY_BOARD_FILTERS);
+  const filtering = isFiltering(filters);
+  // A new filter starts again from page 1 of what it matches
+  const changeFilters = useCallback((next: BoardFilters) => {
+    setFilters(next);
+    setPage(1);
+    setPageLoading(true);
+  }, []);
+
 
   /* ── Trash ── */
   const [confirmDelete, setConfirmDelete] = useState<Applicant | null>(null);
@@ -135,9 +157,12 @@ export default function ForReviewDashboard() {
   /* ── Fetch the page on screen (from the cache when it has been seen) ── */
   useEffect(() => {
     let alive = true;
+    // Each filter combination is its own cached list
+    const key = REVIEW_KEY + boardFiltersKey(filters);
+    const fetchPage = (from: number, to: number) => fetchReviewPage(from, to, filters);
     (async () => {
       try {
-        let res = await loadPage(REVIEW_KEY, page, fetchReviewPage);
+        let res = await loadPage(key, page, fetchPage);
         if (!alive) return;
         // Removing the last card on the last page leaves it empty — step back
         if (!res.rows.length && page > 1) { setPage(pageCountFor(res.total)); return; }
@@ -150,7 +175,7 @@ export default function ForReviewDashboard() {
         // An older cached page is shown at once, then re-checked in the background
         if (needsRevalidate(res)) {
           setLoading(false);
-          res = await loadPage(REVIEW_KEY, page, fetchReviewPage, { force: true });
+          res = await loadPage(key, page, fetchPage, { force: true });
           if (alive) show(res);
         }
       } catch (e) {
@@ -160,7 +185,7 @@ export default function ForReviewDashboard() {
       }
     })();
     return () => { alive = false; };
-  }, [page, reloadKey]);
+  }, [page, reloadKey, filters]);
 
   const goToPage = useCallback((p: number) => {
     setPageLoading(true);
@@ -417,9 +442,13 @@ export default function ForReviewDashboard() {
 
   return (
     <div ref={rootRef} className="scroll-mt-4">
+      <BoardFilterBar value={filters} onChange={changeFilters} matching={total} />
+
       {applicants.length === 0 ? (
         <div className="text-center py-12 bg-white rounded-lg border border-gray-200 p-8 text-gray-500">
-          No candidates are pending review. Send some from the Candidates page to get started.
+          {filtering
+            ? "No candidates for review match this search and these filters."
+            : "No candidates are pending review. Send some from the Candidates page to get started."}
         </div>
       ) : (
         <div

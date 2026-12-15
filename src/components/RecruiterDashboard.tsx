@@ -16,7 +16,11 @@ import EmployeeId from "@/components/EmployeeId";
 import EmployeeIdEditor from "@/components/EmployeeIdEditor";
 import ApplicantDocuments from "@/components/ApplicantDocuments";
 import Pagination from "@/components/Pagination";
+import BoardFilterBar from "@/components/BoardFilterBar";
 import { invalidatePaged, loadPage, needsRevalidate, pageCountFor } from "@/lib/pagedCache";
+import {
+  EMPTY_BOARD_FILTERS, boardFilterParts, boardFiltersKey, isFiltering, type BoardFilters,
+} from "@/lib/boardFilters";
 
 interface WorkExperienceEntry {
   yearsOfEmployment: string; dateFrom: string; dateTo: string;
@@ -225,11 +229,19 @@ function BiodataWE({ entry }: { entry: WorkExperienceEntry | null }) {
    page once seen. ── */
 const CANDIDATES_KEY = "applicants:candidates";
 
-async function fetchCandidatesPage(from: number, to: number) {
-  const { data, error, count } = await supabase
+async function fetchCandidatesPage(from: number, to: number, filters: BoardFilters) {
+  let q = supabase
     .from("applicants")
     .select("*", { count: "exact" })
-    .or(`status.is.null,status.not.in.("For Review","${DELETED_STATUS}")`)
+    .or(`status.is.null,status.not.in.("For Review","${DELETED_STATUS}")`);
+  // Search, age and contract status narrow the query itself, so every page
+  // and the count describe the filtered list (lib/boardFilters)
+  const f = boardFilterParts(filters);
+  if (f.search)         q = q.or(f.search);
+  if (f.statuses)       q = q.in("form_data->>contractStatus", f.statuses);
+  if (f.bornOnOrBefore) q = q.lte("date_of_birth", f.bornOnOrBefore);
+  if (f.bornAfter)      q = q.gt("date_of_birth", f.bornAfter);
+  const { data, error, count } = await q
     .order("created_at", { ascending: false })
     .range(from, to);
   if (error) throw error;
@@ -255,6 +267,16 @@ export default function RecruiterDashboard() {
   const [reloadKey, setReloadKey]           = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
 
+  /* ── Search and filters ── */
+  const [filters, setFilters]               = useState<BoardFilters>(EMPTY_BOARD_FILTERS);
+  const filtering = isFiltering(filters);
+  // A new filter starts again from page 1 of what it matches
+  const changeFilters = useCallback((next: BoardFilters) => {
+    setFilters(next);
+    setPage(1);
+    setPageLoading(true);
+  }, []);
+
   /* ── Trash ── */
   const [confirmDelete, setConfirmDelete]   = useState<Applicant | null>(null);
   const [deleting, setDeleting]             = useState(false);
@@ -276,9 +298,12 @@ export default function RecruiterDashboard() {
   /* ── Fetch the page on screen (from the cache when it has been seen) ── */
   useEffect(() => {
     let alive = true;
+    // Each filter combination is its own cached list
+    const key = CANDIDATES_KEY + boardFiltersKey(filters);
+    const fetchPage = (from: number, to: number) => fetchCandidatesPage(from, to, filters);
     (async () => {
       try {
-        let res = await loadPage(CANDIDATES_KEY, page, fetchCandidatesPage);
+        let res = await loadPage(key, page, fetchPage);
         if (!alive) return;
         // Removing the last card on the last page leaves it empty — step back
         if (!res.rows.length && page > 1) { setPage(pageCountFor(res.total)); return; }
@@ -291,7 +316,7 @@ export default function RecruiterDashboard() {
         // An older cached page is shown at once, then re-checked in the background
         if (needsRevalidate(res)) {
           setLoading(false);
-          res = await loadPage(CANDIDATES_KEY, page, fetchCandidatesPage, { force: true });
+          res = await loadPage(key, page, fetchPage, { force: true });
           if (alive) show(res);
         }
       } catch (e) {
@@ -301,7 +326,7 @@ export default function RecruiterDashboard() {
       }
     })();
     return () => { alive = false; };
-  }, [page, reloadKey]);
+  }, [page, reloadKey, filters]);
 
   const goToPage = useCallback((p: number) => {
     setPageLoading(true);
@@ -562,9 +587,13 @@ export default function RecruiterDashboard() {
 
   return (
     <div ref={rootRef} className="scroll-mt-4">
+      <BoardFilterBar value={filters} onChange={changeFilters} matching={total} />
+
       {applicants.length === 0 ? (
         <div className="text-center py-12 bg-white rounded-lg border border-gray-200 p-8 text-gray-500">
-          No new submissions. All candidates may have been sent for review!
+          {filtering
+            ? "No candidates match this search and these filters."
+            : "No new submissions. All candidates may have been sent for review!"}
         </div>
       ) : (
         <div
