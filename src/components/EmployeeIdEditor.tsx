@@ -8,11 +8,12 @@
  * that saves on its own, like the employer picker. The caller only mirrors the
  * saved ID into whatever it draws.
  *
- * A typed ID is five characters, capital letters and digits — the same shape
- * as a generated one (20261215000100), e.g. 4K7Q2. Any mix is accepted, so an
- * ID already given out as all letters (ZEPQK) or all digits (43400) can be
- * kept or retyped; only new generated IDs are guaranteed to hold both. Typing
- * is upper-cased as it goes. The database keeps the ID unique across every
+ * A typed ID is any number of capital letters and digits — FC201, 4K7Q2,
+ * HK2026001 — with no length limit; only spaces and other symbols are kept
+ * out. Any mix is accepted, so an ID already given out as all letters (ZEPQK)
+ * or all digits (43400) can be kept or retyped. Generated IDs stay five
+ * characters with both letters and digits (20261215000100). Typing is
+ * upper-cased as it goes. The database keeps the ID unique across every
  * helper, the Trash included (applicants_employee_code_idx).
  *
  * A blank ID is refused here: the database would answer a blank by drawing a
@@ -23,7 +24,7 @@ import { useState } from "react";
 import { supabase } from "@/lib/supabase";
 import EmployeeId from "@/components/EmployeeId";
 
-const EMPLOYEE_CODE_RE = /^[A-Z0-9]{5}$/;
+const EMPLOYEE_CODE_RE = /^[A-Z0-9]+$/;
 
 export default function EmployeeIdEditor({
   applicantId, code, onSaved,
@@ -50,7 +51,7 @@ export default function EmployeeIdEditor({
     const next = value.trim().toUpperCase();
     if (next === (code ?? "").toUpperCase()) { setOpen(false); return; }
     if (!next) { setError("The ID cannot be empty."); return; }
-    if (!EMPLOYEE_CODE_RE.test(next)) { setError("The ID must be five letters or digits, e.g. 4K7Q2."); return; }
+    if (!EMPLOYEE_CODE_RE.test(next)) { setError("The ID can only have letters and digits."); return; }
 
     setSaving(true);
     setError(null);
@@ -104,19 +105,20 @@ export default function EmployeeIdEditor({
       <input
         autoFocus
         value={value}
-        // Letters and digits only, in capitals, five at most
-        onChange={e => setValue(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5))}
+        // Letters and digits only, in capitals, as many as needed
+        onChange={e => setValue(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
         onKeyDown={e => {
           if (e.key === "Enter")  { e.preventDefault(); void save(); }
           if (e.key === "Escape") { e.preventDefault(); cancel(); }
         }}
         autoCapitalize="characters"
         spellCheck={false}
-        maxLength={5}
         placeholder="4K7Q2"
         disabled={saving}
         aria-label="Employee ID"
-        className="w-24 rounded-md border border-gray-300 px-2 py-1 font-mono text-sm font-bold tracking-wider text-gray-900 bg-white focus:border-amber-500 focus:outline-none disabled:opacity-60"
+        // Grows with the ID, so a long one is all in view while it is typed
+        style={{ width: `${Math.min(Math.max(value.length, 6) + 3, 28)}ch` }}
+        className="rounded-md border border-gray-300 px-2 py-1 font-mono text-sm font-bold tracking-wider text-gray-900 bg-white focus:border-amber-500 focus:outline-none disabled:opacity-60"
       />
       <button
         type="button" onClick={() => void save()} disabled={saving}
