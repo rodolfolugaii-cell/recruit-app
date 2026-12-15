@@ -12,6 +12,10 @@
  * profile modals writes, and what lets an ID 407 contract be filled with an
  * employer's residence and household details. Trashed helpers are left out:
  * they are off both boards, so drawing them here would only mislead.
+ *
+ * A helper with an ID 407 contract with the employer carries a 📄 chip with
+ * its status. Removing a helper, moving one to another employer and trashing
+ * an employer all go through lib/placements, so the contracts go with them.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -20,10 +24,13 @@ import ApplicantProfileModal, { type ProfileApplicant } from "@/components/Appli
 import EmployeeId, { EmployerId } from "@/components/EmployeeId";
 import Pagination from "@/components/Pagination";
 import { PAGE_SIZE, invalidatePaged, pageCountFor, pageSlice } from "@/lib/pagedCache";
+import {
+  applyPlan, confirmAndMoveHelper, describePlan, planEmployerTrash, planHelperMove,
+} from "@/lib/placements";
 import { supabase } from "@/lib/supabase";
 import { ageFrom } from "@/lib/formDates";
 import {
-  employerInitials, employerTint, fetchEmployers, employerSetupHint,
+  employerInitials, employerTint, fetchEmployers,
   type Employer,
 } from "@/lib/employers";
 
@@ -190,9 +197,16 @@ function EmployerCard({
             className="px-2.5 py-1 rounded-md text-xs font-semibold text-blue-600 hover:bg-blue-50 transition-colors">
             Edit
           </button>
-          <button onClick={onDelete} title="Move to Trash"
-            className="px-2 py-1 rounded-md text-xs text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors">
-            ✕
+          <button onClick={onDelete} title="Move to Trash" aria-label={`Move ${emp.name} to the Trash`}
+            className="p-1.5 rounded-md text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors">
+            {/* The same bin as the boards' floating Trash */}
+            <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true"
+              stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 6h18" />
+              <path d="M9 6V4h6v2" />
+              <path d="M5.5 6l0.9 13.1A2 2 0 008.4 21h7.2a2 2 0 002-1.9L18.5 6" />
+              <path d="M10 11v6M14 11v6" />
+            </svg>
           </button>
         </div>
       </div>
@@ -214,9 +228,21 @@ function HelperPhoto({ h, size }: { h: Helper; size: string }) {
   );
 }
 
+const CONTRACT_CHIP: Record<string, string> = {
+  Draft:           "bg-gray-100 text-gray-600",
+  Sent:            "bg-blue-100 text-blue-700",
+  "Partly Signed": "bg-amber-100 text-amber-800",
+  Signed:          "bg-emerald-100 text-emerald-800",
+};
+
 function HelperCard({
-  h, busy, opening, onOpen, onRemove,
-}: { h: Helper; busy: boolean; opening: boolean; onOpen: () => void; onRemove: () => void }) {
+  h, contract, busy, opening, onOpen, onRemove,
+}: {
+  h: Helper;
+  /** Status of the helper's live ID 407 with this employer, if there is one */
+  contract: string | null;
+  busy: boolean; opening: boolean; onOpen: () => void; onRemove: () => void;
+}) {
   const age  = ageFrom(h.date_of_birth);
   const meta = [h.nationality, age && `${age} yrs`].filter(Boolean).join(" · ");
   return (
@@ -241,6 +267,12 @@ function HelperCard({
           }`}>
             {boardOf(h)}
           </span>
+          {contract && (
+            <span title={`ID 407 contract with this employer — ${contract}`}
+              className={`text-[10px] px-1.5 py-px rounded-full font-semibold flex-shrink-0 ${CONTRACT_CHIP[contract] ?? CONTRACT_CHIP.Draft}`}>
+              📄 {contract}
+            </span>
+          )}
           {h.contract_status && (
             <span className="text-[10px] px-1.5 py-px rounded-full bg-gray-100 text-gray-500 truncate" title={h.contract_status}>
               {h.contract_status}
@@ -249,7 +281,9 @@ function HelperCard({
         </div>
       </div>
       <button onClick={e => { e.stopPropagation(); onRemove(); }} onKeyDown={e => e.stopPropagation()}
-        disabled={busy} title="Remove from this employer" aria-label="Remove from this employer"
+        disabled={busy}
+        title={contract ? "Remove from this employer — their contract goes to the Trash" : "Remove from this employer"}
+        aria-label="Remove from this employer"
         className="absolute top-2 right-2 w-5 h-5 rounded-md bg-red-500 text-white flex items-center justify-center shadow-sm hover:bg-red-600 transition-colors disabled:opacity-40">
         <svg className="w-3 h-3" fill="none" viewBox="0 0 12 12">
           <path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -261,11 +295,13 @@ function HelperCard({
 
 /* ── Picker: place a helper with an employer ─────────────────────────────── */
 function AssignHelperDialog({
-  employer, helpers, employersById, onPick, onClose,
+  employer, helpers, employersById, hasContract, onPick, onClose,
 }: {
   employer: Employer;
   helpers: Helper[];
   employersById: Map<string, Employer>;
+  /** Whether a helper has a live contract with their current employer */
+  hasContract: (h: Helper) => boolean;
   onPick: (h: Helper) => Promise<void>;
   onClose: () => void;
 }) {
@@ -317,7 +353,10 @@ function AssignHelperDialog({
                     {[h.nationality, h.mobile, boardOf(h)].filter(Boolean).join(" · ")}
                   </p>
                   {current && (
-                    <p className="text-[11px] text-amber-600 truncate">Currently with {current.name} — will be moved</p>
+                    <p className="text-[11px] text-amber-600 truncate">
+                      Currently with {current.name} — will be moved
+                      {hasContract(h) && ", and that contract goes to the Trash"}
+                    </p>
                   )}
                 </div>
                 <span className="text-xs font-semibold text-blue-600 flex-shrink-0">
@@ -341,6 +380,8 @@ function AssignHelperDialog({
 export default function EmployersDashboard() {
   const [employers, setEmployers] = useState<Employer[]>([]);
   const [helpers, setHelpers]     = useState<Helper[]>([]);
+  // Live ID 407 contracts, keyed "<helper id>:<employer id>" → status
+  const [contracts, setContracts] = useState<Map<string, string>>(new Map());
   const [loading, setLoading]     = useState(true);
   const [error, setError]         = useState<string | null>(null);
   const [search, setSearch]       = useState("");
@@ -372,6 +413,20 @@ export default function EmployersDashboard() {
         .or("status.is.null,status.neq.Deleted")
         .order("full_name");
       if (!hErr && data) setHelpers(data as unknown as Helper[]);
+
+      // Only for the 📄 chips — a contracts table that is not there yet just
+      // means no chips
+      const { data: cs, error: cErr } = await supabase
+        .from("contracts")
+        .select("applicant_id, employer_id, status, created_at")
+        .is("deleted_at", null)
+        .order("created_at");
+      if (!cErr && cs) {
+        // Oldest first, so the newest contract for a pair is the one kept
+        setContracts(new Map((cs as { applicant_id: string; employer_id: string | null; status: string }[])
+          .filter(c => c.employer_id)
+          .map(c => [`${c.applicant_id}:${c.employer_id}`, c.status])));
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -391,25 +446,26 @@ export default function EmployersDashboard() {
     return map;
   }, [helpers]);
 
-  /** Write a helper's employer_id, then mirror it locally. */
-  const setEmployerOf = useCallback(async (helperId: string, employerId: string | null) => {
-    const { error: uErr } = await supabase
-      .from("applicants")
-      .update({ employer_id: employerId })
-      .eq("id", helperId);
-    if (uErr) throw uErr;
-    setHelpers(list => list.map(h => (h.id === helperId ? { ...h, employer_id: employerId } : h)));
-    invalidatePaged("applicants:");   // the boards' cards show the employer badge
-  }, []);
+  const contractOf = useCallback(
+    (helperId: string, employerId: string | null) =>
+      (employerId && contracts.get(`${helperId}:${employerId}`)) || null,
+    [contracts],
+  );
 
+  /* ── Placing a helper ──────────────────────────────────────────────────────
+     Through lib/placements: a helper moved here from another employer leaves
+     their contract with that one in the Trash, which can take that employer
+     too if it was its last. Asked first whenever it does. The page reloads
+     after, as a move can reach well beyond the one card. ── */
   const handleAssign = useCallback(async (h: Helper) => {
     if (!addingTo) return;
     try {
-      await setEmployerOf(h.id, addingTo.id);
+      const moved = await confirmAndMoveHelper(h.id, addingTo.id, `Move ${h.full_name} to ${addingTo.name}?`);
+      if (moved) await load();
     } catch (e) {
       alert("Could not add helper: " + (e instanceof Error ? e.message : String(e)));
     }
-  }, [addingTo, setEmployerOf]);
+  }, [addingTo, load]);
 
   /* ── Profile modal ─────────────────────────────────────────────────────────
      The branch only holds a slice of each helper, so the full row is fetched
@@ -451,11 +507,19 @@ export default function EmployersDashboard() {
     setEmployers(prev => (prev.some(x => x.id === e.id) ? prev : [e, ...prev]));
   }, []);
 
+  /* ── Taking a helper off an employer ── their contract with it goes to the
+     Trash, and the employer with it when that was its last contract. */
   const handleRemove = async (h: Helper, emp: Employer) => {
-    if (!confirm(`Remove ${h.full_name} from ${emp.name}?\n\nThe helper stays on their board, just unassigned.`)) return;
     setBusyHelper(h.id);
     try {
-      await setEmployerOf(h.id, null);
+      const plan  = await planHelperMove(h.id, null);
+      const lines = describePlan(plan, { helperId: h.id });
+      if (!confirm(
+        `Remove ${h.full_name} from ${emp.name}?\n\nThe helper stays on their board, just Unassigned.` +
+        (lines.length ? "\n\n" + lines.map(l => `• ${l}`).join("\n") : "")
+      )) return;
+      await applyPlan(plan);
+      await load();
     } catch (e) {
       alert("Could not remove helper: " + (e instanceof Error ? e.message : String(e)));
     } finally {
@@ -472,27 +536,22 @@ export default function EmployersDashboard() {
   };
 
   /* ── Move to Trash ─────────────────────────────────────────────────────────
-     A soft delete: deleted_at is set and the row stays. The helpers' links are
-     left alone, so Restore on the Trash page brings the whole branch back;
-     until then they count as unassigned everywhere. Only deleting it from the
-     Trash erases the employer for good. ── */
+     A soft delete: deleted_at is set and the row stays. Every contract the
+     employer has goes to the Trash with it, and its helpers become Unassigned
+     (lib/placements). Restore on the Trash page brings the employer and those
+     contracts back, with the helpers on them; deleting it from the Trash
+     erases them all for good. ── */
   const handleDelete = async (emp: Employer) => {
-    const assigned = helpersByEmployer.get(emp.id)?.length ?? 0;
-    const note = assigned
-      ? `\n\n${assigned} helper${assigned === 1 ? " is" : "s are"} assigned to this employer. They will show as unassigned until the employer is restored.`
-      : "";
-    if (!confirm(`Move "${emp.name}" to the Trash?\n\nYou can restore it from the Trash page.${note}`)) return;
     try {
-      const { error: dErr } = await supabase
-        .from("employers")
-        .update({ deleted_at: new Date().toISOString() })
-        .eq("id", emp.id);
-      if (dErr) {
-        throw new Error(/deleted_at/.test(dErr.message)
-          ? "Moving employers to the Trash needs a one-time database update — run supabase/migrations/20261031000300_employer_trash.sql."
-          : employerSetupHint(dErr.message) ?? dErr.message);
-      }
-      setEmployers(prev => prev.filter(e => e.id !== emp.id));
+      const plan  = await planEmployerTrash(emp.id);
+      const lines = describePlan(plan, { employerId: emp.id });
+      if (!confirm(
+        `Move "${emp.name}" to the Trash?` +
+        (lines.length ? "\n\n" + lines.map(l => `• ${l}`).join("\n") : "") +
+        "\n\nYou can restore it from the Trash page."
+      )) return;
+      await applyPlan(plan);
+      await load();
     } catch (e) {
       alert("Could not move to Trash: " + (e instanceof Error ? e.message : String(e)));
     }
@@ -630,6 +689,7 @@ export default function EmployersDashboard() {
                               {h ? (
                                 <HelperCard
                                   h={h}
+                                  contract={contractOf(h.id, emp.id)}
                                   busy={busyHelper === h.id}
                                   opening={openingId === h.id}
                                   onOpen={() => openHelper(h)}
@@ -669,6 +729,7 @@ export default function EmployersDashboard() {
           employer={addingTo}
           helpers={helpers}
           employersById={employersById}
+          hasContract={h => !!contractOf(h.id, h.employer_id)}
           onPick={handleAssign}
           onClose={() => setAddingTo(null)}
         />
@@ -683,6 +744,7 @@ export default function EmployersDashboard() {
           employersById={employersById}
           onEmployerCreated={handleEmployerCreated}
           onApplicantChange={handleProfileChange}
+          onPlacementsChanged={load}
           onClose={() => setProfile(null)}
         />
       )}

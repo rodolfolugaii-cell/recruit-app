@@ -13,10 +13,13 @@
  * onApplicantChange, so it can mirror an edit or a new employer into whatever
  * it draws behind the modal. Render it with key={applicant.id} so opening a
  * different helper starts on the biodata tab with nothing left over.
+ *
+ * A placement change can reach past this one helper (a contract, or an
+ * employer, going to the Trash — see lib/placements), and a new contract
+ * changes the Employers branch, so both also call onPlacementsChanged.
  */
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { supabase } from "@/lib/supabase";
 import { exportBiodataPdf, type ApplicantForExport } from "@/lib/exportBiodataPdf";
 import { exportGenericBiodataPdf } from "@/lib/exportGenericBiodataPdf";
 import ApplicantEditForm, { type EditableApplicant } from "@/components/ApplicantEditForm";
@@ -41,6 +44,7 @@ import { exportId988aPdf } from "@/lib/exportId988aPdf";
 import { buildId988bValues } from "@/lib/id988b";
 import { exportId988bPdf } from "@/lib/exportId988bPdf";
 import type { Employer } from "@/lib/employers";
+import { moveHelper } from "@/lib/placements";
 
 interface WorkExperienceEntry {
   yearsOfEmployment: string; dateFrom: string; dateTo: string;
@@ -162,7 +166,7 @@ function BiodataWE({ entry }: { entry: WorkExperienceEntry | null }) {
 }
 
 export default function ApplicantProfileModal({
-  applicant, employers, employersById, onEmployerCreated, onApplicantChange, onClose, footerStart,
+  applicant, employers, employersById, onEmployerCreated, onApplicantChange, onPlacementsChanged, onClose, footerStart,
 }: {
   applicant: ProfileApplicant;
   employers: Employer[];
@@ -171,6 +175,8 @@ export default function ApplicantProfileModal({
   onEmployerCreated: (e: Employer) => void;
   /** The applicant was edited or (re)assigned; the modal has already written it. */
   onApplicantChange: (updated: ProfileApplicant) => void;
+  /** Contracts or employers changed — a contract created, or trashed with a move. Reload what depends on them. */
+  onPlacementsChanged?: () => void;
   onClose: () => void;
   /** Left side of the footer — For Review puts "Move Back to Candidates" here. */
   footerStart?: ReactNode;
@@ -213,6 +219,14 @@ export default function ApplicantProfileModal({
     onApplicantChange({ ...applicant, employer_id: employerId });
   }, [applicant, onApplicantChange]);
 
+  // A move off an employer takes the contract with it, so the sheet tabs
+  // must stop showing it
+  const handlePickerMoved = useCallback(async (employerId: string | null) => {
+    handleEmployerAssigned(employerId);
+    try { setContract(await fetchContractForApplicant(applicant.id)); } catch { /* keep what is shown */ }
+    onPlacementsChanged?.();
+  }, [applicant.id, handleEmployerAssigned, onPlacementsChanged]);
+
   /* ── The open applicant's contract, for the sheet tabs ── */
   // Fetched on open rather than with the list: most profiles opened never
   // reach the contract, and one query per opened profile is cheaper than a
@@ -248,6 +262,7 @@ export default function ApplicantProfileModal({
         contractDate:  new Date().toISOString().slice(0, 10),
       });
       setContract(contract);
+      onPlacementsChanged?.();
       // Only the helper signs online; the employer signs the printed forms
       const link = signingLink(contract.helper_token);
       try { await navigator.clipboard.writeText(link); } catch { /* insecure context */ }
@@ -266,22 +281,20 @@ The link, the terms and the witnesses are on the Contracts page.`
     } finally {
       setCreatingContract(false);
     }
-  }, [applicant]);
+  }, [applicant, onPlacementsChanged]);
 
   /**
    * The sheet has just described a new employer into existence.
    *
    * Assign it, refresh the directory so the dropdown knows the name, then start
-   * the contract — which is the whole point of having described it.
+   * the contract — which is the whole point of having described it. A contract
+   * with a previous employer goes to the Trash (lib/placements); the picker
+   * asked about that before the sheet opened.
    */
   const handleEmployerCreated = useCallback(async (created: Employer) => {
     const ap = applicant;
     try {
-      const { error } = await supabase
-        .from("applicants")
-        .update({ employer_id: created.id })
-        .eq("id", ap.id);
-      if (error) throw error;
+      await moveHelper(ap.id, created.id);
 
       handleEmployerAssigned(created.id);
       onEmployerCreated(created);
@@ -295,8 +308,10 @@ The link, the terms and the witnesses are on the Contracts page.`
     } catch (e) {
       alert("The employer was saved, but the contract could not be started: "
         + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      onPlacementsChanged?.();
     }
-  }, [applicant, handleEmployerAssigned, onEmployerCreated]);
+  }, [applicant, handleEmployerAssigned, onEmployerCreated, onPlacementsChanged]);
 
   /* ── Which sheet the contract tab is showing ── */
   // The two forms share this view; only the field set, the value builder and
@@ -403,7 +418,7 @@ The link, the terms and the witnesses are on the Contracts page.`
                     applicantId={applicant.id}
                     value={applicant.employer_id}
                     employers={employers}
-                    onAssigned={handleEmployerAssigned}
+                    onAssigned={handlePickerMoved}
                     onCreateFromSheet={() => {
                       setProfileTab("contract");
                       setNewEmployerMode(true);
@@ -486,7 +501,8 @@ The link, the terms and the witnesses are on the Contracts page.`
                   contract={contract}
                   onCreateContract={handleCreateContract}
                   creating={creatingContract}
-                  canCreate={!!applicant.employer_id}
+                  // An employer in the Trash is no employer to contract with
+                  canCreate={!!applicant.employer_id && employersById.has(applicant.employer_id)}
                   onContractSaved={setContract}
                   // Capturing a household off the sheet is an ID 407 feature;
                   // ID 988A carries none of those details.

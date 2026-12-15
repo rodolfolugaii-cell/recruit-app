@@ -9,17 +9,22 @@
  *               Restore → back to the board it came from (deleted_from)
  *
  *   Employers   employers with deleted_at set
- *               Restore → back on the Employers page, still linked to the
- *               helpers who were assigned (trashing never clears employer_id)
+ *               Restore → back on the Employers page
  *
  *   Contracts   contracts with deleted_at set
  *               Restore → back in its employer's folder on the Contracts
- *               page, and its signing link works again
+ *               page, its signing link works again, and its helper is
+ *               placed with the employer again
  *
  *   Delete      removes the row AND its images from Storage, for good.
- *               A permanently deleted employer leaves its helpers unassigned
- *               (the foreign key is ON DELETE SET NULL); it never takes them
- *               with it.
+ *               Helpers are never deleted with an employer or a contract.
+ *
+ * Contracts and employers that went to the Trash together (lib/placements)
+ * come back together and are deleted together: restoring or deleting any one
+ * of them acts on its whole group, and the row says so. Deleting an employer
+ * for good also deletes every other contract of it that is in the Trash.
+ * Employers trashed before that kept their helpers' links, and still bring
+ * those helpers back on restore.
  *
  * A list rather than the card grid used elsewhere: this is a recovery screen,
  * so "who / when / where from" matters more than the full profile.
@@ -39,7 +44,8 @@ import { employerInitials, employerTint, type Employer } from "@/lib/employers";
 import Pagination from "@/components/Pagination";
 import { invalidatePaged, pageCountFor, pageSlice } from "@/lib/pagedCache";
 import { removeApplicantDocuments } from "@/lib/applicantDocuments";
-import { setContractTrashed, type Contract } from "@/lib/contracts";
+import { type Contract } from "@/lib/contracts";
+import { describeGroup, purgeSet, restoreGroup, trashGroup, type TrashGroup } from "@/lib/placements";
 
 interface TrashedApplicant {
   id: string;
@@ -129,6 +135,17 @@ function DangerConfirm({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Marks a row that is restored and deleted together with others. */
+function LinkedChip({ others }: { others: string }) {
+  if (!others) return null;
+  return (
+    <span title={`Went to the Trash together with ${others}. Restore and Delete act on all of them.`}
+      className="ml-2 align-middle text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-medium">
+      🔗 Linked
+    </span>
   );
 }
 
@@ -289,36 +306,34 @@ export default function TrashDashboard() {
     }
   }, []);
 
-  const restoreEmployer = useCallback(async (item: TrashedEmployer) => {
-    setBusyId(item.id);
-    try {
-      const { error } = await supabase.from("employers").update({ deleted_at: null }).eq("id", item.id);
-      if (error) {
-        // IDs only have to be unique among live employers, so one may have
-        // been re-used while this employer sat in the Trash
-        throw new Error(/employers_employer_code_idx|duplicate key/i.test(error.message)
-          ? `Another employer is now using the ID ${item.employer_code}. Change that employer's ID first, then restore this one.`
-          : error.message);
-      }
-      setEmployers((p) => p.filter((i) => i.id !== item.id));
-    } catch (e) {
-      alert("Failed to restore: " + errText(e));
-    } finally {
-      setBusyId(null);
-    }
+  /* ── Contracts and employers: by group ── */
+  const groupOf = useCallback(
+    (kind: "contract" | "employer", id: string) => trashGroup({ kind, id }, contracts, employers),
+    [contracts, employers],
+  );
+
+  /** Take a group's rows off the page once it has been restored or erased. */
+  const dropGroup = useCallback((g: TrashGroup<TrashedContract, TrashedEmployer>) => {
+    const cs = new Set(g.contracts.map((c) => c.id));
+    const es = new Set(g.employers.map((e) => e.id));
+    setContracts((p) => p.filter((i) => !cs.has(i.id)));
+    setEmployers((p) => p.filter((i) => !es.has(i.id)));
   }, []);
 
-  const restoreContract = useCallback(async (item: TrashedContract) => {
-    setBusyId(item.id);
+  const restoreLinked = useCallback(async (kind: "contract" | "employer", id: string, name: string) => {
+    const g = groupOf(kind, id);
+    const others = describeGroup(g, kind === "contract" ? { contractId: id } : { employerId: id }, (c) => c.helperName);
+    if (others && !confirm(`Restore ${name}?\n\nIt went to the Trash together with ${others}, so they come back too.`)) return;
+    setBusyId(id);
     try {
-      await setContractTrashed(item.id, false);
-      setContracts((p) => p.filter((i) => i.id !== item.id));
+      await restoreGroup(g);
+      dropGroup(g);
     } catch (e) {
       alert("Failed to restore: " + errText(e));
     } finally {
       setBusyId(null);
     }
-  }, []);
+  }, [groupOf, dropGroup]);
 
   /* ── Permanent delete: images first, then the row ── */
   const handlePurge = useCallback(async () => {
@@ -332,18 +347,24 @@ export default function TrashDashboard() {
         const { error } = await supabase.from("applicants").delete().eq("id", t.item.id);
         if (error) throw error;
         setHelpers((p) => p.filter((i) => i.id !== t.item.id));
-      } else if (t.kind === "employer") {
-        await removeImages([t.item.banner_url, t.item.logo_url]);
-        const { error } = await supabase.from("employers").delete().eq("id", t.item.id);
-        if (error) throw error;
-        setEmployers((p) => p.filter((i) => i.id !== t.item.id));
       } else {
-        // The contract and its own signature images; the helper and the
-        // employer it names are untouched
-        await removeImages(contractImages(t.item));
-        const { error } = await supabase.from("contracts").delete().eq("id", t.item.id);
-        if (error) throw error;
-        setContracts((p) => p.filter((i) => i.id !== t.item.id));
+        // The whole group, and every other trashed contract of its employers,
+        // with their images. Contracts first: nothing then points at an
+        // employer that is gone. Helpers are untouched.
+        const set = purgeSet(groupOf(t.kind, t.item.id), contracts);
+        await removeImages([
+          ...set.contracts.flatMap(contractImages),
+          ...set.employers.flatMap((e) => [e.banner_url, e.logo_url]),
+        ]);
+        if (set.contracts.length) {
+          const { error } = await supabase.from("contracts").delete().in("id", set.contracts.map((c) => c.id));
+          if (error) throw error;
+        }
+        if (set.employers.length) {
+          const { error } = await supabase.from("employers").delete().in("id", set.employers.map((e) => e.id));
+          if (error) throw error;
+        }
+        dropGroup(set);
       }
       setPurgeTarget(null);
     } catch (e) {
@@ -351,7 +372,7 @@ export default function TrashDashboard() {
     } finally {
       setPurging(false);
     }
-  }, [purgeTarget]);
+  }, [purgeTarget, groupOf, contracts, dropGroup]);
 
   /* ── Empty Trash: both sections ── */
   const handleEmptyTrash = useCallback(async () => {
@@ -413,17 +434,29 @@ export default function TrashDashboard() {
     ? `${emptyParts.slice(0, -1).join(", ")} and ${emptyParts[emptyParts.length - 1]}`
     : emptyParts.join("");
 
+  // What else a permanent delete takes: its group, and for an employer every
+  // other contract of it in the Trash
+  const purgeAlso = !purgeTarget || purgeTarget.kind === "helper" ? ""
+    : describeGroup(
+        purgeSet(groupOf(purgeTarget.kind, purgeTarget.item.id), contracts),
+        purgeTarget.kind === "contract" ? { contractId: purgeTarget.item.id } : { employerId: purgeTarget.item.id },
+        (c) => c.helperName,
+      );
   const purgeBody = !purgeTarget ? ""
     : purgeTarget.kind === "helper"
       ? `${purgeTarget.item.full_name} will be erased from the database, along with their photo, passport and visa.`
     : purgeTarget.kind === "employer"
-      ? `${purgeTarget.item.name} will be erased from the database, along with its banner and logo.` +
+      ? `${purgeTarget.item.name} will be erased from the database, along with its banner and logo` +
+        (purgeAlso ? `, and ${purgeAlso}.` : ".") +
         ((linked[purgeTarget.item.id] ?? 0)
-          ? ` The ${linked[purgeTarget.item.id]} helper${linked[purgeTarget.item.id] === 1 ? "" : "s"} assigned to it will be left unassigned — they are not deleted.`
-          : "")
+          ? ` The ${linked[purgeTarget.item.id]} helper${linked[purgeTarget.item.id] === 1 ? "" : "s"} still linked to it will be left unassigned.`
+          : "") +
+        " Helpers are not deleted."
       : `${purgeTarget.item.helperName}'s contract` +
         (purgeTarget.item.employerName ? ` with ${purgeTarget.item.employerName}` : "") +
-        " will be erased from the database, along with any signatures on it. The helper and the employer are not affected.";
+        " will be erased from the database, along with any signatures on it" +
+        (purgeAlso ? `, and so will ${purgeAlso}.` : ".") +
+        " The helper is not deleted.";
 
   return (
     <div ref={rootRef} className="space-y-4 scroll-mt-4">
@@ -454,8 +487,8 @@ export default function TrashDashboard() {
           {section === "helpers"
             ? "Restoring puts a candidate back on the board it came from."
             : section === "employers"
-              ? "Restoring puts an employer back, still linked to its helpers."
-              : "Restoring puts a contract back in its employer's folder, and its signing link works again."}
+              ? "Restoring puts an employer back, with the contracts trashed with it and their helpers."
+              : "Restoring puts a contract back in its employer's folder, places its helper with that employer again, and its signing link works again."}
         </p>
         <div className="flex-1" />
         {total > 0 && (
@@ -500,7 +533,7 @@ export default function TrashDashboard() {
             {section === "helpers"
               ? "Drag a card onto the bin on the Candidates or For Review board to send it here."
               : section === "employers"
-                ? "Use the ✕ on an employer's card on the Employers page to send it here."
+                ? "Use the red trash icon on an employer's card on the Employers page to send it here."
                 : "Use 🗑 Move to Trash on a contract on the Contracts page to send it here."}
           </p>
         </div>
@@ -542,6 +575,8 @@ export default function TrashDashboard() {
           {pageSlice(employers, pageNow).map((item) => {
             const tint = employerTint(item.name);
             const n    = linked[item.id] ?? 0;
+            const g    = groupOf("employer", item.id);
+            const nc   = g.contracts.length;
             return (
               <TrashRow
                 key={item.id}
@@ -554,11 +589,13 @@ export default function TrashDashboard() {
                   </div>
                 )}
                 title={item.name}
+                badge={<LinkedChip others={describeGroup(g, { employerId: item.id }, (c) => c.helperName)} />}
                 subtitle={[item.employer_code && `ID ${item.employer_code}`, item.contact_person, item.phone, item.email].filter(Boolean).join(" · ")}
-                origin={n ? `${n} helper${n === 1 ? "" : "s"} linked` : "no helpers"}
+                origin={nc ? `${nc} contract${nc === 1 ? "" : "s"} with it`
+                  : n ? `${n} helper${n === 1 ? "" : "s"} linked` : "no contracts"}
                 when={trashedWhen(item.deleted_at)}
                 busy={busyId === item.id}
-                onRestore={() => restoreEmployer(item)}
+                onRestore={() => restoreLinked("employer", item.id, item.name)}
                 onDelete={() => setPurgeTarget({ kind: "employer", item })}
               />
             );
@@ -579,6 +616,7 @@ export default function TrashDashboard() {
                 <div className="w-full h-full flex items-center justify-center text-gray-400 text-lg">📄</div>
               )}
               title={item.helperName}
+              badge={<LinkedChip others={describeGroup(groupOf("contract", item.id), { contractId: item.id }, (c) => c.helperName)} />}
               subtitle={[
                 item.employerName
                   ? `with ${item.employerName}${item.employerCode ? ` (ID ${item.employerCode})` : ""}`
@@ -589,7 +627,7 @@ export default function TrashDashboard() {
               origin={item.status}
               when={trashedWhen(item.deleted_at ?? null)}
               busy={busyId === item.id}
-              onRestore={() => restoreContract(item)}
+              onRestore={() => restoreLinked("contract", item.id, `${item.helperName}'s contract`)}
               onDelete={() => setPurgeTarget({ kind: "contract", item })}
             />
           ))}

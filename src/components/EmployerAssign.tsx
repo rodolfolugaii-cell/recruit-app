@@ -13,8 +13,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { supabase } from "@/lib/supabase";
 import { employerInitials, employerTint, fetchEmployers, type Employer } from "@/lib/employers";
+import { confirmAndMoveHelper, describePlan, planHelperMove, planIsQuiet } from "@/lib/placements";
 
 /**
  * Every employer, plus a lookup by id.
@@ -49,7 +49,12 @@ export function useEmployerDirectory() {
     setEmployers(list => (list.some(x => x.id === e.id) ? list : [e, ...list]));
   }, []);
 
-  return { employers, byId, loading, addEmployer };
+  /** Fetch the directory again — an employer may have gone to the Trash. */
+  const reload = useCallback(async () => {
+    try { setEmployers(await fetchEmployers()); } catch { /* keep the list shown */ }
+  }, []);
+
+  return { employers, byId, loading, addEmployer, reload };
 }
 
 /**
@@ -84,6 +89,10 @@ export function EmployerBadge({
  * Assign or re-assign a helper. Writes straight through on change — there is no
  * separate save, because the only thing being edited is a single foreign key and
  * a half-made assignment has no meaning.
+ *
+ * A move off an employer goes through lib/placements: the helper's contract
+ * with that employer goes to the Trash, and so does the employer if it was its
+ * last. The picker asks first whenever that happens.
  */
 /** Sentinel option value — never a real employer id. */
 export const NEW_EMPLOYER = "__new__";
@@ -102,19 +111,33 @@ export function EmployerPicker({
   const [error, setError]   = useState<string | null>(null);
 
   const change = async (next: string) => {
-    // Not an assignment at all — it hands over to the contract sheet, where the
-    // employer is described before it exists
-    if (next === NEW_EMPLOYER) { onCreateFromSheet?.(); return; }
-    const employerId = next || null;
-    setSaving(true);
     setError(null);
+    // Not an assignment at all — it hands over to the contract sheet, where the
+    // employer is described before it exists. What the move will take with it
+    // is asked now; it happens when the new employer is saved.
+    if (next === NEW_EMPLOYER) {
+      try {
+        const plan = await planHelperMove(applicantId, null);
+        if (!planIsQuiet(plan) && !confirm(
+          "Start a new employer for this helper?\n\nOnce the new employer is saved:\n" +
+          describePlan(plan, { helperId: applicantId }).map(l => `• ${l}`).join("\n")
+        )) return;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return;
+      }
+      onCreateFromSheet?.();
+      return;
+    }
+    const employerId = next || null;
+    const target = employerId ? employers.find(e => e.id === employerId)?.name ?? "this employer" : null;
+    setSaving(true);
     try {
-      const { error: uErr } = await supabase
-        .from("applicants")
-        .update({ employer_id: employerId })
-        .eq("id", applicantId);
-      if (uErr) throw uErr;
-      onAssigned(employerId);
+      const moved = await confirmAndMoveHelper(
+        applicantId, employerId,
+        target ? `Move this helper to ${target}?` : "Make this helper Unassigned?",
+      );
+      if (moved) onAssigned(employerId);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setError(/employer_id/.test(msg)

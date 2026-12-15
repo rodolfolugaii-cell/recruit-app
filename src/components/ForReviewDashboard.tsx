@@ -111,7 +111,7 @@ export default function ForReviewDashboard() {
   const [applicants, setApplicants]      = useState<Applicant[]>([]);
   const [loading, setLoading]            = useState(true);
   // Employer names for the card badges and the picker in the profile modal
-  const { employers, byId: employersById, addEmployer } = useEmployerDirectory();
+  const { employers, byId: employersById, addEmployer, reload: reloadEmployers } = useEmployerDirectory();
   const [selectedApplicant, setSelected] = useState<Applicant | null>(null);
   const [movingBackId, setMovingBackId]  = useState<string | null>(null);
   const [pressingId, setPressingId]      = useState<string | null>(null);
@@ -295,6 +295,13 @@ export default function ForReviewDashboard() {
     // The card here is already up to date; cached copies elsewhere are not
     invalidatePaged("applicants:");
   }, []);
+
+  // A move in the modal can trash a contract and its employer, unassigning
+  // other helpers on this board — refetch the directory and the page
+  const handlePlacementsChanged = useCallback(() => {
+    void reloadEmployers();
+    listsChanged();
+  }, [reloadEmployers, listsChanged]);
 
 
   /* ── Find which grid slot the cursor is hovering over ── */
@@ -654,6 +661,7 @@ export default function ForReviewDashboard() {
           employersById={employersById}
           onEmployerCreated={addEmployer}
           onApplicantChange={handleApplicantChange}
+          onPlacementsChanged={handlePlacementsChanged}
           onClose={() => setSelected(null)}
           footerStart={
             <button

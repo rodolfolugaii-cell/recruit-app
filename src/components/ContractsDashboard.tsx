@@ -18,9 +18,10 @@ import Pagination from "@/components/Pagination";
 import { pageCountFor, pageSlice } from "@/lib/pagedCache";
 import { supabase } from "@/lib/supabase";
 import {
-  CONTRACT_STATUSES, fetchContracts, setContractTrashed, signingLink, signingProgress, updateContract,
+  CONTRACT_STATUSES, fetchContracts, signingLink, signingProgress, updateContract,
   type Contract,
 } from "@/lib/contracts";
+import { applyPlan, describePlan, planContractTrash } from "@/lib/placements";
 import { employerInitials, employerTint, fetchEmployers, type Employer } from "@/lib/employers";
 import { exportContractPdf } from "@/lib/exportContractPdf";
 import { id407Gaps } from "@/lib/id407";
@@ -222,19 +223,23 @@ export default function ContractsDashboard() {
   /* ── Move one contract to the Trash ──
      It keeps everything and can be restored from the Trash page; while it is
      there its signing link stops working and the helper's profile no longer
-     shows it. */
+     shows it. Through lib/placements: the helper becomes Unassigned, and the
+     employer goes to the Trash too when this was its last contract. */
   const [trashingId, setTrashingId] = useState<string | null>(null);
   const handleTrash = async (c: Contract) => {
     const who = helpers.get(c.applicant_id)?.full_name ?? "this helper";
     const emp = c.employer_id ? employers.get(c.employer_id)?.name : null;
-    if (!confirm(
-      `Move ${who}'s contract${emp ? ` with ${emp}` : ""} to the Trash?\n\n` +
-      "Its signing link stops working until it is restored. You can restore it, " +
-      "or delete it for good, from the Trash page."
-    )) return;
     setTrashingId(c.id);
     try {
-      await setContractTrashed(c.id, true);
+      const plan  = await planContractTrash(c.id);
+      const lines = describePlan(plan, { contractId: c.id });
+      if (!confirm(
+        `Move ${who}'s contract${emp ? ` with ${emp}` : ""} to the Trash?\n\n` +
+        (lines.length ? lines.map(l => `• ${l}`).join("\n") + "\n\n" : "") +
+        "Its signing link stops working until it is restored. You can restore it, " +
+        "or delete it for good, from the Trash page."
+      )) return;
+      await applyPlan(plan);
       setContracts(prev => prev.filter(x => x.id !== c.id));
     } catch (e) {
       alert("Could not move it to the Trash: " + (e instanceof Error ? e.message : String(e)));
