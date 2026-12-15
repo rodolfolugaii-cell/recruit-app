@@ -8,11 +8,12 @@
  * that saves on its own, like the employer picker. The caller only mirrors the
  * saved ID into whatever it draws.
  *
- * A typed ID follows the same rule as a newly generated one: five digits,
- * 10000–99999, never starting with 0 (20261104000300). Older IDs with letters,
- * e.g. 49SD3, are kept as they are until someone retypes them here. The
- * database keeps the ID unique across every helper, the Trash included
- * (applicants_employee_code_idx).
+ * A typed ID is five characters, capital letters and digits — the same shape
+ * as a generated one (20261215000100), e.g. 4K7Q2. Any mix is accepted, so an
+ * ID already given out as all letters (ZEPQK) or all digits (43400) can be
+ * kept or retyped; only new generated IDs are guaranteed to hold both. Typing
+ * is upper-cased as it goes. The database keeps the ID unique across every
+ * helper, the Trash included (applicants_employee_code_idx).
  *
  * A blank ID is refused here: the database would answer a blank by drawing a
  * fresh random one, which is never what clearing the box means.
@@ -22,7 +23,7 @@ import { useState } from "react";
 import { supabase } from "@/lib/supabase";
 import EmployeeId from "@/components/EmployeeId";
 
-const EMPLOYEE_CODE_RE = /^[1-9][0-9]{4}$/;
+const EMPLOYEE_CODE_RE = /^[A-Z0-9]{5}$/;
 
 export default function EmployeeIdEditor({
   applicantId, code, onSaved,
@@ -37,20 +38,19 @@ export default function EmployeeIdEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError]   = useState<string | null>(null);
 
-  // An old lettered ID starts the box empty rather than as a half-stripped number
+  // The current ID is the starting point, in capitals as the database keeps it
   const start  = () => {
-    const current = code ?? "";
-    setValue(EMPLOYEE_CODE_RE.test(current) ? current : "");
+    setValue((code ?? "").toUpperCase());
     setError(null);
     setOpen(true);
   };
   const cancel = () => { if (!saving) setOpen(false); };
 
   const save = async () => {
-    const next = value.trim();
-    if (next === (code ?? "")) { setOpen(false); return; }
+    const next = value.trim().toUpperCase();
+    if (next === (code ?? "").toUpperCase()) { setOpen(false); return; }
     if (!next) { setError("The ID cannot be empty."); return; }
-    if (!EMPLOYEE_CODE_RE.test(next)) { setError("The ID must be five digits, 10000–99999."); return; }
+    if (!EMPLOYEE_CODE_RE.test(next)) { setError("The ID must be five letters or digits, e.g. 4K7Q2."); return; }
 
     setSaving(true);
     setError(null);
@@ -104,14 +104,16 @@ export default function EmployeeIdEditor({
       <input
         autoFocus
         value={value}
-        onChange={e => setValue(e.target.value.replace(/\D/g, "").slice(0, 5))}
+        // Letters and digits only, in capitals, five at most
+        onChange={e => setValue(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5))}
         onKeyDown={e => {
           if (e.key === "Enter")  { e.preventDefault(); void save(); }
           if (e.key === "Escape") { e.preventDefault(); cancel(); }
         }}
-        inputMode="numeric"
+        autoCapitalize="characters"
+        spellCheck={false}
         maxLength={5}
-        placeholder="43400"
+        placeholder="4K7Q2"
         disabled={saving}
         aria-label="Employee ID"
         className="w-24 rounded-md border border-gray-300 px-2 py-1 font-mono text-sm font-bold tracking-wider text-gray-900 bg-white focus:border-amber-500 focus:outline-none disabled:opacity-60"

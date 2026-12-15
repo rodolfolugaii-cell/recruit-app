@@ -1,9 +1,10 @@
 /**
  * EmployeeId.tsx — the ID tags shown on cards and in headers.
  *
- *   EmployeeId  a helper's ID — five digits, e.g. 43400, given out by the
- *               database on insert (20261104000100 / 20261104000300). Helpers
- *               from before that keep their lettered IDs, e.g. 49SD3.
+ *   EmployeeId  a helper's ID — five capital letters and digits, e.g. 4K7Q2,
+ *               given out by the database on insert (20261104000100, with the
+ *               generator from 20261215000100). IDs given out under earlier
+ *               rules keep their shape — all letters (ZEPQK) or all digits.
  *   EmployerId  an employer's own ID, typed on the employer form
  *               (20261104000200_employer_codes.sql)
  *

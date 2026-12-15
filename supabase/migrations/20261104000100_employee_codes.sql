@@ -6,7 +6,9 @@
 --
 -- (This file first handed out letters-and-digits IDs such as 4K7Q2. The
 -- generator below is the numeric one, so re-running this file never brings
--- letters back. Lettered IDs already given out are kept — see 20261104000300.)
+-- letters back. Lettered IDs already given out are kept — see 20261104000300.
+-- New IDs went back to letters and digits in 20261215000100, which replaces
+-- the generator again; run that one last.)
 --
 --   Space   90,000 IDs; a clash simply draws again, and the unique index is
 --           the final guarantee.

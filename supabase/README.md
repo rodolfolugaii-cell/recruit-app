@@ -24,11 +24,12 @@ order**. Later files reference tables from earlier ones, so the order matters.
 | `20261031000300_employer_trash.sql` | `employers.deleted_at` — deleting an employer moves it to the Trash instead of erasing it |
 | `20261104000100_employee_codes.sql` | `applicants.employee_code` — a unique 5-character ID given to every helper on insert, and to every existing helper |
 | `20261104000200_employer_codes.sql` | `employers.employer_code` — the employer's own ID, typed on the employer form; kept in capitals and unique among employers not in the Trash |
-| `20261104000300_numeric_employee_codes.sql` | **new** employee IDs are five digits (10000–99999, e.g. `43400`); IDs already given out, lettered ones included, are left as they are |
+| `20261104000300_numeric_employee_codes.sql` | **new** employee IDs are five digits (10000–99999, e.g. `43400`); IDs already given out, lettered ones included, are left as they are. **Superseded** by `20261215000100` — new IDs are letters and digits again |
 | `20261114000100_passport_visa_uploads.sql` | optional passport + visa uploads from `/apply`: `applicants.passport_path` / `visa_path`, the **private** `applicant-documents` bucket and its policies, and the two `/apply` functions updated to match |
 | `20261114000200_admin_role.sql` | makes the **first admin** — put your sign-in email in it before running. Every later admin or recruiter is created on the Users page |
 | `20261114000300_duplicate_name_or_mobile.sql` | a repeat **name or** a repeat **mobile** now counts as a duplicate (before, both had to match): `/apply` stops on either, the insert trigger trashes either, and an edit can't take another application's name or mobile. Existing applications are not re-checked |
 | `20261210000100_employer_signs_on_paper.sql` | employers sign the printed forms by hand, so `sign_contract` refuses an employer link and marks a contract **Signed** once the helper signs; existing "Partly Signed" contracts are brought in line |
+| `20261215000100_alphanumeric_employee_codes.sql` | **new** employee IDs are five capital letters and digits again (e.g. `4K7Q2`), always with at least one of each; 0/O and 1/I are never used. IDs already given out are left as they are |
 
 **They are safe to re-run and safe on the live database.** Every table is
 `CREATE TABLE IF NOT EXISTS`, every later column is a separate

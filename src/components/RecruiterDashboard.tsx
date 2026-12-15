@@ -42,7 +42,7 @@ interface Applicant {
   status: string;
   /** The employer this helper is placed with — null until she is assigned. */
   employer_id?: string | null;
-  /** Five-digit ID from the database, e.g. 43400 — see EmployeeId.tsx */
+  /** Five-character ID from the database, letters and digits, e.g. 4K7Q2 — see EmployeeId.tsx */
   employee_code?: string | null;
   /** Uploaded on /apply, in the private documents bucket — see lib/applicantDocuments.ts */
   passport_path?: string | null;
