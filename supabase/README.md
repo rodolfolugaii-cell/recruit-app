@@ -30,6 +30,7 @@ order**. Later files reference tables from earlier ones, so the order matters.
 | `20261114000300_duplicate_name_or_mobile.sql` | a repeat **name or** a repeat **mobile** now counts as a duplicate (before, both had to match): `/apply` stops on either, the insert trigger trashes either, and an edit can't take another application's name or mobile. Existing applications are not re-checked |
 | `20261210000100_employer_signs_on_paper.sql` | employers sign the printed forms by hand, so `sign_contract` refuses an employer link and marks a contract **Signed** once the helper signs; existing "Partly Signed" contracts are brought in line |
 | `20261215000100_alphanumeric_employee_codes.sql` | **new** employee IDs are five capital letters and digits again (e.g. `4K7Q2`), always with at least one of each; 0/O and 1/I are never used. IDs already given out are left as they are |
+| `20261215000200_contract_trash.sql` | `contracts.deleted_at` — a contract can be moved to the Trash from the Contracts page and restored from there; its signing link stops working while it is in the Trash. Repeats `sign_contract` from `20261210000100`, so run that first |
 
 **They are safe to re-run and safe on the live database.** Every table is
 `CREATE TABLE IF NOT EXISTS`, every later column is a separate

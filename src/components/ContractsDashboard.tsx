@@ -18,7 +18,7 @@ import Pagination from "@/components/Pagination";
 import { pageCountFor, pageSlice } from "@/lib/pagedCache";
 import { supabase } from "@/lib/supabase";
 import {
-  CONTRACT_STATUSES, fetchContracts, signingLink, signingProgress, updateContract,
+  CONTRACT_STATUSES, fetchContracts, setContractTrashed, signingLink, signingProgress, updateContract,
   type Contract,
 } from "@/lib/contracts";
 import { employerInitials, employerTint, fetchEmployers, type Employer } from "@/lib/employers";
@@ -217,6 +217,30 @@ export default function ContractsDashboard() {
   const handleSaved = (saved: Contract) => {
     setContracts(prev => prev.map(c => (c.id === saved.id ? saved : c)));
     setEditing(null);
+  };
+
+  /* ── Move one contract to the Trash ──
+     It keeps everything and can be restored from the Trash page; while it is
+     there its signing link stops working and the helper's profile no longer
+     shows it. */
+  const [trashingId, setTrashingId] = useState<string | null>(null);
+  const handleTrash = async (c: Contract) => {
+    const who = helpers.get(c.applicant_id)?.full_name ?? "this helper";
+    const emp = c.employer_id ? employers.get(c.employer_id)?.name : null;
+    if (!confirm(
+      `Move ${who}'s contract${emp ? ` with ${emp}` : ""} to the Trash?\n\n` +
+      "Its signing link stops working until it is restored. You can restore it, " +
+      "or delete it for good, from the Trash page."
+    )) return;
+    setTrashingId(c.id);
+    try {
+      await setContractTrashed(c.id, true);
+      setContracts(prev => prev.filter(x => x.id !== c.id));
+    } catch (e) {
+      alert("Could not move it to the Trash: " + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setTrashingId(null);
+    }
   };
 
   const sorted = useMemo(
@@ -442,9 +466,16 @@ export default function ContractsDashboard() {
 
               {/* Actions */}
               <div className="px-5 py-3 bg-gray-50 border-t border-gray-100 flex items-center justify-between gap-2">
-                <span className="text-[11px] text-gray-400">
-                  Created {new Date(c.created_at).toLocaleDateString()}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-gray-400">
+                    Created {new Date(c.created_at).toLocaleDateString()}
+                  </span>
+                  <button onClick={() => handleTrash(c)} disabled={trashingId === c.id}
+                    title="Move this contract to the Trash — it can be restored from there"
+                    className="px-2 py-1 rounded-md text-xs font-medium text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50">
+                    {trashingId === c.id ? "Moving…" : "🗑 Move to Trash"}
+                  </button>
+                </div>
                 <div className="flex items-center gap-1">
                   {c.status === "Draft" && (
                     <button onClick={() => markSent(c)}

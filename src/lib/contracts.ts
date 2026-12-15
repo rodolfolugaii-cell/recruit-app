@@ -119,6 +119,9 @@ export interface Contract {
   // automatic behaviour rather than printing blank. See the migration.
   field_overrides: FieldOverrides | null;
   field_positions: FieldPositions | null;
+
+  /** Set while the contract is in the Trash — see 20261215000200_contract_trash.sql */
+  deleted_at?: string | null;
 }
 
 /** What the public signing page is allowed to see. Mirrors contract_by_token(). */
@@ -165,13 +168,46 @@ export function contractSetupHint(message: string): string | null {
 
 /* ── Recruiter side (authenticated) ───────────────────────────────────────── */
 
+/**
+ * Every contract not in the Trash, newest first.
+ *
+ * Filtered here rather than in the query, like fetchEmployers, so the page
+ * keeps working on a database where the contract Trash migration has not been
+ * run yet — there, no contract has a deleted_at and all of them show.
+ */
 export async function fetchContracts(): Promise<Contract[]> {
   const { data, error } = await supabase
     .from("contracts")
     .select("*")
     .order("created_at", { ascending: false });
   if (error) throw new Error(contractSetupHint(error.message) ?? error.message);
-  return (data ?? []) as Contract[];
+  return ((data ?? []) as Contract[]).filter(c => !c.deleted_at);
+}
+
+/** The database cannot hold a trashed contract yet — the column is missing. */
+export function needsContractTrashMigration(message: string): boolean {
+  return /deleted_at/.test(message) && /column|schema cache/i.test(message);
+}
+
+const CONTRACT_TRASH_HINT =
+  "Moving contracts to the Trash needs a one-time database update — run " +
+  "supabase/migrations/20261215000200_contract_trash.sql in the Supabase SQL Editor.";
+
+/**
+ * Move a contract to the Trash, or bring it back. It keeps everything — terms,
+ * signatures, sheet corrections, its signing tokens — so restoring it is
+ * exactly as it was; while it is away its signing link does not work.
+ */
+export async function setContractTrashed(id: string, trashed: boolean): Promise<void> {
+  const { error } = await supabase
+    .from("contracts")
+    .update({ deleted_at: trashed ? new Date().toISOString() : null })
+    .eq("id", id);
+  if (error) {
+    throw new Error(needsContractTrashMigration(error.message)
+      ? CONTRACT_TRASH_HINT
+      : contractSetupHint(error.message) ?? error.message);
+  }
 }
 
 /** Start a contract for a helper who already has an employer assigned. */
@@ -205,17 +241,17 @@ export async function updateContract(id: string, patch: Partial<Contract>): Prom
  *
  * An applicant can in principle accumulate more than one over time (a placement
  * that fell through, then a second employer), so the newest wins — that is the
- * one a recruiter opening the profile means.
+ * one a recruiter opening the profile means. One in the Trash never counts:
+ * trashing the newest brings the one before it back, or leaves none.
  */
 export async function fetchContractForApplicant(applicantId: string): Promise<Contract | null> {
   const { data, error } = await supabase
     .from("contracts")
     .select("*")
     .eq("applicant_id", applicantId)
-    .order("created_at", { ascending: false })
-    .limit(1);
+    .order("created_at", { ascending: false });
   if (error) throw new Error(contractSetupHint(error.message) ?? error.message);
-  return (data?.[0] as Contract | undefined) ?? null;
+  return ((data ?? []) as Contract[]).find(c => !c.deleted_at) ?? null;
 }
 
 /**

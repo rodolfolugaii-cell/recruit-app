@@ -12,6 +12,10 @@
  *               Restore → back on the Employers page, still linked to the
  *               helpers who were assigned (trashing never clears employer_id)
  *
+ *   Contracts   contracts with deleted_at set
+ *               Restore → back in its employer's folder on the Contracts
+ *               page, and its signing link works again
+ *
  *   Delete      removes the row AND its images from Storage, for good.
  *               A permanently deleted employer leaves its helpers unassigned
  *               (the foreign key is ON DELETE SET NULL); it never takes them
@@ -24,6 +28,7 @@
  * applicants.deleted_at / deleted_from   20260818000100_applicants.sql
  * applicants.duplicate_of                20261031000100_applicant_duplicates.sql
  * employers.deleted_at                   20261031000300_employer_trash.sql
+ * contracts.deleted_at                   20261215000200_contract_trash.sql
  * ────────────────────────────────────────────────────────────────────────────
  */
 
@@ -34,6 +39,7 @@ import { employerInitials, employerTint, type Employer } from "@/lib/employers";
 import Pagination from "@/components/Pagination";
 import { invalidatePaged, pageCountFor, pageSlice } from "@/lib/pagedCache";
 import { removeApplicantDocuments } from "@/lib/applicantDocuments";
+import { setContractTrashed, type Contract } from "@/lib/contracts";
 
 interface TrashedApplicant {
   id: string;
@@ -54,12 +60,25 @@ interface TrashedApplicant {
 
 type TrashedEmployer = Employer & { deleted_at: string | null };
 
-type Section = "helpers" | "employers";
+/** A trashed contract, with the names it is shown by */
+type TrashedContract = Contract & {
+  helperName:   string;
+  helperPhoto:  string | null;
+  employerName: string | null;
+  employerCode: string | null;
+};
+
+type Section = "helpers" | "employers" | "contracts";
 
 /** What the permanent-delete dialog is about to erase */
 type PurgeTarget =
   | { kind: "helper";   item: TrashedApplicant }
-  | { kind: "employer"; item: TrashedEmployer };
+  | { kind: "employer"; item: TrashedEmployer }
+  | { kind: "contract"; item: TrashedContract };
+
+/** The signature images stored with a contract — its own uploads, not the helper's */
+const contractImages = (c: Contract) =>
+  [c.helper_signature, c.employer_signature, c.employer_witness_signature, c.helper_witness_signature];
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -155,10 +174,12 @@ function TrashRow({
 export default function TrashDashboard() {
   const [section, setSection]   = useState<Section>("helpers");
   // 15 rows a page, kept per section so switching tabs does not lose your place
-  const [pages, setPages]       = useState<Record<Section, number>>({ helpers: 1, employers: 1 });
+  const [pages, setPages]       = useState<Record<Section, number>>({ helpers: 1, employers: 1, contracts: 1 });
   const rootRef = useRef<HTMLDivElement>(null);
   const [helpers, setHelpers]   = useState<TrashedApplicant[]>([]);
   const [employers, setEmployers] = useState<TrashedEmployer[]>([]);
+  const [contracts, setContracts] = useState<TrashedContract[]>([]);
+  const [contractErr, setContractErr] = useState<string | null>(null);
   // How many helpers still point at each trashed employer — restoring reconnects them
   const [linked, setLinked]     = useState<Record<string, number>>({});
   const [loading, setLoading]   = useState(true);
@@ -177,7 +198,7 @@ export default function TrashDashboard() {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [h, e] = await Promise.all([
+      const [h, e, c] = await Promise.all([
         supabase
           .from("applicants")
           .select("id, created_at, full_name, nationality, gender, mobile, photo_url, deleted_at, deleted_from, duplicate_of, employee_code, passport_path, visa_path")
@@ -188,8 +209,40 @@ export default function TrashDashboard() {
           .select("*")
           .not("deleted_at", "is", null)
           .order("deleted_at", { ascending: false }),
+        supabase
+          .from("contracts")
+          .select("*")
+          .not("deleted_at", "is", null)
+          .order("deleted_at", { ascending: false }),
       ]);
       if (!alive) return;
+
+      // Trashed contracts, named by their helper and employer — either of
+      // which may itself be in the Trash, so neither lookup filters on that
+      setContractErr(c.error?.message ?? null);
+      const rawContracts = c.error ? [] : ((c.data ?? []) as Contract[]);
+      if (rawContracts.length) {
+        const [ha, em] = await Promise.all([
+          supabase.from("applicants").select("id, full_name, photo_url")
+            .in("id", [...new Set(rawContracts.map(x => x.applicant_id))]),
+          supabase.from("employers").select("id, name, employer_code")
+            .in("id", [...new Set(rawContracts.map(x => x.employer_id).filter((x): x is string => !!x))]),
+        ]);
+        if (!alive) return;
+        const helperById = new Map(((ha.data ?? []) as { id: string; full_name: string; photo_url: string | null }[])
+          .map(x => [x.id, x]));
+        const employerById = new Map(((em.data ?? []) as { id: string; name: string; employer_code: string | null }[])
+          .map(x => [x.id, x]));
+        setContracts(rawContracts.map(x => ({
+          ...x,
+          helperName:   helperById.get(x.applicant_id)?.full_name ?? "Unknown helper",
+          helperPhoto:  helperById.get(x.applicant_id)?.photo_url ?? null,
+          employerName: x.employer_id ? employerById.get(x.employer_id)?.name ?? null : null,
+          employerCode: x.employer_id ? employerById.get(x.employer_id)?.employer_code ?? null : null,
+        })));
+      } else {
+        setContracts([]);
+      }
 
       setHelperErr(h.error?.message ?? null);
       setHelpers(h.error ? [] : ((h.data ?? []) as TrashedApplicant[]));
@@ -255,6 +308,18 @@ export default function TrashDashboard() {
     }
   }, []);
 
+  const restoreContract = useCallback(async (item: TrashedContract) => {
+    setBusyId(item.id);
+    try {
+      await setContractTrashed(item.id, false);
+      setContracts((p) => p.filter((i) => i.id !== item.id));
+    } catch (e) {
+      alert("Failed to restore: " + errText(e));
+    } finally {
+      setBusyId(null);
+    }
+  }, []);
+
   /* ── Permanent delete: images first, then the row ── */
   const handlePurge = useCallback(async () => {
     const t = purgeTarget;
@@ -267,11 +332,18 @@ export default function TrashDashboard() {
         const { error } = await supabase.from("applicants").delete().eq("id", t.item.id);
         if (error) throw error;
         setHelpers((p) => p.filter((i) => i.id !== t.item.id));
-      } else {
+      } else if (t.kind === "employer") {
         await removeImages([t.item.banner_url, t.item.logo_url]);
         const { error } = await supabase.from("employers").delete().eq("id", t.item.id);
         if (error) throw error;
         setEmployers((p) => p.filter((i) => i.id !== t.item.id));
+      } else {
+        // The contract and its own signature images; the helper and the
+        // employer it names are untouched
+        await removeImages(contractImages(t.item));
+        const { error } = await supabase.from("contracts").delete().eq("id", t.item.id);
+        if (error) throw error;
+        setContracts((p) => p.filter((i) => i.id !== t.item.id));
       }
       setPurgeTarget(null);
     } catch (e) {
@@ -288,6 +360,7 @@ export default function TrashDashboard() {
       await removeImages([
         ...helpers.map((i) => i.photo_url),
         ...employers.flatMap((i) => [i.banner_url, i.logo_url]),
+        ...contracts.flatMap(contractImages),
       ]);
       await removeApplicantDocuments(helpers.flatMap((i) => [i.passport_path, i.visa_path]));
       if (helpers.length) {
@@ -300,40 +373,57 @@ export default function TrashDashboard() {
         if (error) throw error;
         setEmployers([]);
       }
+      if (contracts.length) {
+        const { error } = await supabase.from("contracts").delete().not("deleted_at", "is", null);
+        if (error) throw error;
+        setContracts([]);
+      }
       setEmptyOpen(false);
     } catch (e) {
       alert("Failed to empty trash: " + errText(e));
     } finally {
       setPurging(false);
     }
-  }, [helpers, employers]);
+  }, [helpers, employers, contracts]);
 
   /* ── Render ── */
   if (loading) return <div className="text-center py-12 text-gray-500">Loading trash…</div>;
 
-  const total = helpers.length + employers.length;
+  const total = helpers.length + employers.length + contracts.length;
 
   // A delete can leave a section past its last page — show the last one instead
-  const list      = section === "helpers" ? helpers.length : employers.length;
+  const counts: Record<Section, number> = {
+    helpers: helpers.length, employers: employers.length, contracts: contracts.length,
+  };
+  const list      = counts[section];
   const pageCount = pageCountFor(list);
   const pageNow   = Math.min(pages[section], pageCount);
   const goToPage  = (p: number) => {
     setPages((prev) => ({ ...prev, [section]: p }));
     rootRef.current?.scrollIntoView({ block: "start" });
   };
-  const err   = section === "helpers" ? helperErr : employerErr;
+  const err = section === "helpers" ? helperErr : section === "employers" ? employerErr : contractErr;
 
-  const emptyBody = [
+  const emptyParts = [
     helpers.length   && `${helpers.length} helper${helpers.length === 1 ? "" : "s"} (with their photos)`,
     employers.length && `${employers.length} employer${employers.length === 1 ? "" : "s"} (with their banners and logos)`,
-  ].filter(Boolean).join(" and ");
+    contracts.length && `${contracts.length} contract${contracts.length === 1 ? "" : "s"} (with their signatures)`,
+  ].filter(Boolean) as string[];
+  const emptyBody = emptyParts.length > 1
+    ? `${emptyParts.slice(0, -1).join(", ")} and ${emptyParts[emptyParts.length - 1]}`
+    : emptyParts.join("");
 
-  const purgeBody = !purgeTarget ? "" : purgeTarget.kind === "helper"
-    ? `${purgeTarget.item.full_name} will be erased from the database, along with their photo, passport and visa.`
-    : `${purgeTarget.item.name} will be erased from the database, along with its banner and logo.` +
-      ((linked[purgeTarget.item.id] ?? 0)
-        ? ` The ${linked[purgeTarget.item.id]} helper${linked[purgeTarget.item.id] === 1 ? "" : "s"} assigned to it will be left unassigned — they are not deleted.`
-        : "");
+  const purgeBody = !purgeTarget ? ""
+    : purgeTarget.kind === "helper"
+      ? `${purgeTarget.item.full_name} will be erased from the database, along with their photo, passport and visa.`
+    : purgeTarget.kind === "employer"
+      ? `${purgeTarget.item.name} will be erased from the database, along with its banner and logo.` +
+        ((linked[purgeTarget.item.id] ?? 0)
+          ? ` The ${linked[purgeTarget.item.id]} helper${linked[purgeTarget.item.id] === 1 ? "" : "s"} assigned to it will be left unassigned — they are not deleted.`
+          : "")
+      : `${purgeTarget.item.helperName}'s contract` +
+        (purgeTarget.item.employerName ? ` with ${purgeTarget.item.employerName}` : "") +
+        " will be erased from the database, along with any signatures on it. The helper and the employer are not affected.";
 
   return (
     <div ref={rootRef} className="space-y-4 scroll-mt-4">
@@ -344,6 +434,7 @@ export default function TrashDashboard() {
           {([
             ["helpers",   "Helpers",   helpers.length],
             ["employers", "Employers", employers.length],
+            ["contracts", "Contracts", contracts.length],
           ] as const).map(([key, label, n]) => (
             <button
               key={key}
@@ -362,7 +453,9 @@ export default function TrashDashboard() {
         <p className="text-xs text-gray-400 italic">
           {section === "helpers"
             ? "Restoring puts a candidate back on the board it came from."
-            : "Restoring puts an employer back, still linked to its helpers."}
+            : section === "employers"
+              ? "Restoring puts an employer back, still linked to its helpers."
+              : "Restoring puts a contract back in its employer's folder, and its signing link works again."}
         </p>
         <div className="flex-1" />
         {total > 0 && (
@@ -379,15 +472,18 @@ export default function TrashDashboard() {
       {err && (
         <div className="bg-white rounded-lg border border-red-200 p-6">
           <p className="font-semibold text-red-700 text-sm">
-            Could not load the {section === "helpers" ? "helpers" : "employers"} in the trash
+            Could not load the {section} in the trash
           </p>
           <p className="text-sm text-gray-600 mt-2">{err}</p>
           <p className="text-sm text-gray-500 mt-4">
             This usually means a database update has not been run yet. Run the files in{" "}
             <code className="bg-gray-100 px-1 rounded">supabase/migrations/</code> in the Supabase SQL Editor —{" "}
-            {section === "helpers"
-              ? <>for this section, <code className="bg-gray-100 px-1 rounded">20261031000100_applicant_duplicates.sql</code>.</>
-              : <><code className="bg-gray-100 px-1 rounded">20261031000300_employer_trash.sql</code>.</>}
+            for this section,{" "}
+            <code className="bg-gray-100 px-1 rounded">
+              {section === "helpers" ? "20261031000100_applicant_duplicates.sql"
+                : section === "employers" ? "20261031000300_employer_trash.sql"
+                : "20261215000200_contract_trash.sql"}
+            </code>.
           </p>
           <button onClick={retry} className="mt-4 px-4 py-2 rounded-lg text-sm font-medium bg-slate-800 text-white hover:bg-slate-700 transition-colors">
             Retry
@@ -396,14 +492,16 @@ export default function TrashDashboard() {
       )}
 
       {/* ── Empty section ── */}
-      {!err && (section === "helpers" ? !helpers.length : !employers.length) && (
+      {!err && !list && (
         <div className="text-center py-16 bg-white rounded-lg border border-gray-200 p-8">
           <div className="text-4xl mb-3">🗑️</div>
           <p className="text-gray-500">No {section} in the trash.</p>
           <p className="text-gray-400 text-sm mt-1">
             {section === "helpers"
               ? "Drag a card onto the bin on the Candidates or For Review board to send it here."
-              : "Use the ✕ on an employer's card on the Employers page to send it here."}
+              : section === "employers"
+                ? "Use the ✕ on an employer's card on the Employers page to send it here."
+                : "Use 🗑 Move to Trash on a contract on the Contracts page to send it here."}
           </p>
         </div>
       )}
@@ -465,6 +563,36 @@ export default function TrashDashboard() {
               />
             );
           })}
+        </div>
+      )}
+
+      {/* ── Contracts ── */}
+      {!err && section === "contracts" && contracts.length > 0 && (
+        <div className="bg-white border border-gray-200 rounded-xl divide-y divide-gray-100 overflow-hidden">
+          {pageSlice(contracts, pageNow).map((item) => (
+            <TrashRow
+              key={item.id}
+              thumb={item.helperPhoto ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={item.helperPhoto} alt="" className="w-full h-full object-cover grayscale" />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-gray-400 text-lg">📄</div>
+              )}
+              title={item.helperName}
+              subtitle={[
+                item.employerName
+                  ? `with ${item.employerName}${item.employerCode ? ` (ID ${item.employerCode})` : ""}`
+                  : "no employer",
+                item.terms?.wages && `HK$ ${item.terms.wages}/month`,
+                `created ${new Date(item.created_at).toLocaleDateString()}`,
+              ].filter(Boolean).join(" · ")}
+              origin={item.status}
+              when={trashedWhen(item.deleted_at ?? null)}
+              busy={busyId === item.id}
+              onRestore={() => restoreContract(item)}
+              onDelete={() => setPurgeTarget({ kind: "contract", item })}
+            />
+          ))}
         </div>
       )}
 
