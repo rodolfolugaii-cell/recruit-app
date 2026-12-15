@@ -73,8 +73,8 @@ export const ID407_SECTIONS: FormSection[] = [
       { id: "id407_duty_others_3",      label: "Duty 6 — Others (line 3)",   type: "text", defaultW: 300 },
       { id: "id407_duty_others_4",      label: "Duty 6 — Others (line 4)",   type: "text", defaultW: 300 },
       // The employer signs the printed form by hand, so there is no employer
-      // signature box. Name and date stay mappable but print blank unless typed
-      // on the sheet — they are the employer's to write beside the signature.
+      // signature box. The name prints blank unless typed on the sheet; both
+      // dates are the Date of contract from the contract terms.
       { id: "id407_p4_employer_name",   label: "P4 Employer's name",         type: "text",      defaultW: 130 },
       { id: "id407_p4_employer_date",   label: "P4 Employer's date",         type: "date",      defaultW: 70  },
       { id: "id407_p4_helper_name",     label: "P4 Helper's name",           type: "text",      defaultW: 130 },
@@ -242,15 +242,17 @@ export function buildId407Values(
     id407_duty_childminding: !!t.duties?.childMinding,
     id407_duty_others_1:     t.dutiesOthers ?? "",
 
-    // ── Names beside the page 4 signatures ───────────────────────────────────
-    // The employer writes their own name, signature and date by hand on the
-    // printed form, and the overlay goes onto that same sheet — so nothing is
-    // printed there unless a recruiter types it on the sheet. The helper's is
-    // what she typed on her signing link, else the name on record.
+    // ── Names and dates beside the page 4 signatures ─────────────────────────
+    // The employer writes their own name and signature by hand on the printed
+    // form, and the overlay goes onto that same sheet — so their name prints
+    // only if a recruiter types it on the sheet. The helper's is what she typed
+    // on her signing link, else the name on record. Both dates are the Date of
+    // contract set on the Contracts page; the helper's falls back to the day
+    // she signed if that is empty.
     id407_p4_employer_name: "",
-    id407_p4_employer_date: "",
+    id407_p4_employer_date: formDate(t.contractDate),
     id407_p4_helper_name:   contract.helper_name ?? applicant.full_name ?? "",
-    id407_p4_helper_date:   formDate(contract.helper_signed_at),
+    id407_p4_helper_date:   formDate(t.contractDate) || formDate(contract.helper_signed_at),
 
     // ── Witnesses, form page 2 ───────────────────────────────────────────────
     id407_witness_employer_name: contract.employer_witness_name ?? "",
